@@ -125,7 +125,7 @@ const store={
 };
 // 서버(Apps Script /exec) 주소: 자동화용 URL의 #e=… 로 전달 → 이 폰에 저장. 소스에는 넣지 않음.
 let EP=store.get('englishCall.ep')||'';
-{ const h=new URLSearchParams(location.hash.slice(1)); if(h.get('e')){ EP=h.get('e'); store.set('englishCall.ep',EP); window.history.replaceState(null,'',location.pathname); } }
+{ const h=new URLSearchParams(location.hash.slice(1)); if(h.get('e')){ EP=h.get('e'); store.set('englishCall.ep',EP); } }
 let cfg=loadCfg();
 function loadCfg(){
   const c=Object.assign({},DEFAULTS,store.get(LS_CFG)||{});

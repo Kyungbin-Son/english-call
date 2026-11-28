@@ -396,5 +396,5 @@ function showSheet(){ if(srv.sheetUrl) $('sheetLink').innerHTML='기록 시트: 
 api({action:'status'}).then(j=>{ const s=j.status; srv=s; showSheet(); if(!s.hasKey){ fillSetup(); show('setup'); } }).catch(e=>{ if(!EP){ fillSetup(); show('setup'); $('keyOut').textContent='서버 주소가 없습니다. 자동화용 URL로 다시 열어 주세요.'; } });
 { show('ring'); $('ringInfo').textContent=`${cfg.m}분 · ${({mix:'일상 주제',interview:'박사 면접 연습',academic:'연구·임상 이야기',free:'자유 잡담'})[cfg.topic]||''}`; resendPending(); }
 </script>
-</body>
+<script src="tts.js"></script></body>
 </html>

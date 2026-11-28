@@ -47,11 +47,16 @@
 
   // 대화 요청에 음성 합성 옵션을 붙이고, 돌아온 MP3를 다음 speak()에서 재생
   const _api = api;
+  const END_RULE = '\n\nENDING THE CALL\n- If the learner says or clearly implies she wants to stop, has to go, is out of time, or wants to finish (in any wording), reply with one or two warm goodbye sentences and put [[END]] at the very end.\n- Also put [[END]] at the end whenever you say goodbye because an app note told you to end.\n- Never write [[END]] in any other case.';
+  const END_RE = /\s*\[\[?\s*END\s*\]\]?\s*/gi;
   api = async function (body) {
-    if (body && body.action === 'chat' && useCloud()) {
-      const j = await _api(Object.assign({}, body, { tts: true, voice: cloudVoice(), rate: rateStr() }));
-      lastAudio = j.audio || null;
-      if (j.ttsError) console.warn('TTS:', j.ttsError);
+    if (body && body.action === 'chat') {
+      const b = Object.assign({}, body, { system: (body.system || '') + END_RULE });
+      if (useCloud()) Object.assign(b, { tts: true, voice: cloudVoice(), rate: rateStr() });
+      const j = await _api(b);
+      if (useCloud()) { lastAudio = j.audio || null; if (j.ttsError) console.warn('TTS:', j.ttsError); }
+      if (j.end || END_RE.test(j.text || '')) { j.text = String(j.text || '').replace(END_RE, ' ').trim(); ending = true; }
+      END_RE.lastIndex = 0;
       return j;
     }
     return _api(body);
@@ -192,7 +197,7 @@
   // ── 서버 받아쓰기(Azure) 모드: 아이폰 브라우저 음성 인식이 두세 번 뒤 멈추는 문제를 피하려고
   // 마이크를 직접 녹음 → 소리 크기로 말 시작·끝을 자동 감지 → 끝나면 서버에서 받아쓰기.
   // (Azure 음성 키가 없을 때만 예전 브라우저 음성 인식을 씀)
-  let actx = null, mstream = null, msrc = null, proc = null, recOn = false, chunks = [], onLevel = null;
+  let actx = null, mstream = null, msrc = null, proc = null, recOn = false, chunks = [], onLevel = null, onChunk = null;
   function ensureCtx() { try { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (e) {} }
   async function micOn() {
     ensureCtx();
@@ -204,6 +209,7 @@
     proc.onaudioprocess = ev => {
       const d = ev.inputBuffer.getChannelData(0);
       if (recOn) chunks.push(new Float32Array(d));
+      if (onChunk) onChunk(d, actx.sampleRate);
       if (onLevel) { let q = 0; for (let i = 0; i < d.length; i++) q += d[i] * d[i]; onLevel(Math.sqrt(q / d.length), d.length / actx.sampleRate); }
     };
     msrc.connect(proc); proc.connect(actx.destination);
@@ -260,22 +266,116 @@
       });
     });
   }
-  const listenBrowser = listen;
-  listen = function () { return (hasTts && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) ? listenServer() : listenBrowser(); };
-  $('answerBtn').onclick = () => { unlock(); ensureCtx(); _start(); };
+  // ── 실시간 받아쓰기(Azure Speech SDK): 말하는 동안 글자가 바로 보이고, 말이 끝나고 설정한 시간만큼 조용하면 자동 전송.
+  // 마이크 소리는 위의 녹음 경로(받기 버튼 때 잠금 해제된 오디오)로 받아 16kHz로 바꿔 SDK에 밀어 넣는다(아이폰 호환).
+  // SDK나 토큰이 안 되면 그 통화부터는 위의 '말 끝난 뒤 받아쓰기' 방식으로 자동 전환.
+  const SDK_URL = 'https://cdn.jsdelivr.net/npm/microsoft-cognitiveservices-speech-sdk@1.53.0/distrib/browser/microsoft.cognitiveservices.speech.sdk.bundle-min.js';
+  let sdkP = null, tok = null, liveBroken = false;
+  function loadSdk() {
+    if (window.SpeechSDK) return Promise.resolve(window.SpeechSDK);
+    if (!sdkP) sdkP = new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = SDK_URL; sc.onload = () => window.SpeechSDK ? res(window.SpeechSDK) : rej(new Error('SDK 없음')); sc.onerror = () => { sdkP = null; rej(new Error('SDK 로드 실패')); }; document.head.appendChild(sc); });
+    return sdkP;
+  }
+  async function getToken() {
+    if (tok && Date.now() - tok.t < 8 * 60 * 1000) return tok;
+    const j = await _api({ action: 'sttToken' });
+    if (!j.token) throw new Error('토큰 없음');
+    tok = { v: j.token, r: j.region, t: Date.now() }; return tok;
+  }
+  function to16k(d, rate, st) {
+    const ratio = rate / 16000, out = [];
+    let pos = st.pos;
+    while (pos < d.length) { const i = Math.floor(pos); const v = Math.max(-1, Math.min(1, d[i])); out.push(v < 0 ? v * 0x8000 : v * 0x7FFF); pos += ratio; }
+    st.pos = pos - d.length;
+    return new Int16Array(out).buffer;
+  }
+  function listenLive() {
+    return new Promise((resolve, reject) => {
+      let finished = false, finals = [], interim = '', silenceT = null, hintT = null, capT = null, rec = null, push = null, started = false;
+      const text = () => [...finals, interim].join(' ').replace(/\s+/g, ' ').trim();
+      const cleanup = () => { clearTimeout(silenceT); clearTimeout(hintT); clearTimeout(capT); onChunk = null; listenCtl = null; };
+      const close = () => new Promise(r => { if (!rec) return r(); try { rec.stopContinuousRecognitionAsync(() => { try { rec.close(); } catch (e) {} r(); }, () => { try { rec.close(); } catch (e) {} r(); }); } catch (e) { r(); } setTimeout(r, 1500); });
+      const finish = async () => {
+        if (finished) return text(); finished = true;
+        try { push && push.close(); } catch (e) {}
+        await new Promise(r => setTimeout(r, 250)); // 마지막 조각이 확정될 시간
+        const t = text(); cleanup(); micOff(); close(); removeLive(); resolve(t); return t;
+      };
+      const fallback = why => {
+        if (finished) return; finished = true; cleanup(); close(); liveBroken = true;
+        console.warn('실시간 받아쓰기 → 말 끝난 뒤 받아쓰기로 전환:', why);
+        micOff(); listenServer().then(resolve, reject);
+      };
+      const bump = () => { clearTimeout(silenceT); silenceT = setTimeout(() => { if (text()) finish(); }, cfg.s * 1000); };
+      listenCtl = { finish: () => { finish(); }, finishText: finish, redo() { finals = []; interim = ''; clearTimeout(silenceT); setLive('🎙️ 듣는 중…'); }, peek: text };
+      (async () => {
+        const S = await loadSdk(); const tk = await getToken();
+        if (finished) return;
+        const sc = S.SpeechConfig.fromAuthorizationToken(tk.v, tk.r);
+        sc.speechRecognitionLanguage = 'en-US';
+        sc.setProfanity(S.ProfanityOption.Raw);
+        push = S.AudioInputStream.createPushStream(S.AudioStreamFormat.getWaveFormatPCM(16000, 16, 1));
+        rec = new S.SpeechRecognizer(sc, S.AudioConfig.fromStreamInput(push));
+        rec.recognizing = (x, e) => { if (finished) return; interim = e.result.text || ''; setLive(text() || '🎙️ 듣는 중…'); bump(); };
+        rec.recognized = (x, e) => {
+          if (finished) return;
+          if (e.result.reason === S.ResultReason.RecognizedSpeech && e.result.text) finals.push(e.result.text);
+          interim = ''; if (text()) { setLive(text()); if (!silenceT) bump(); }
+        };
+        rec.canceled = (x, e) => { if (finished) return; if (e.reason === S.CancellationReason.Error) { text() ? finish() : fallback(e.errorDetails); } };
+        await micOn();
+        if (finished) { micOff(); return; }
+        const st = { pos: 0 };
+        onChunk = (d, rate) => { if (push && !finished) push.write(to16k(d, rate, st)); };
+        await new Promise((res, rej) => rec.startContinuousRecognitionAsync(res, err => rej(new Error(err))));
+        started = true;
+        setLive('🎙️ 듣는 중…');
+        hintT = setTimeout(() => { if (!text() && !finished) setStatus('🎙️ 듣고 있어요 — 말씀하시면 글자가 바로 나타나요 (✋로 바로 보내기)'); }, 15000);
+        capT = setTimeout(() => { if (!finished) finish(); }, 90000);
+      })().catch(err => {
+        if (finished) return;
+        if (err && /NotAllowed|Permission|마이크/.test(String(err.name || err.message))) { finished = true; cleanup(); close(); micOff(); removeLive(); reject(new Error('마이크를 쓸 수 없어요(' + (err.name || err.message) + '). 아이폰 설정에서 Safari 마이크를 허용해 주세요.')); return; }
+        fallback(err && err.message);
+      });
+    });
+  }
 
-  // ── 끊기: 말하던 중이면 그 말까지 받아써서 넣고, 항상 바로 저장·교정 화면으로
+  const listenBrowser = listen;
+  listen = function () {
+    const gum = navigator.mediaDevices && navigator.mediaDevices.getUserMedia;
+    if (!hasTts || !gum) return listenBrowser();
+    return liveBroken ? listenServer() : listenLive();
+  };
+  $('answerBtn').onclick = () => { unlock(); ensureCtx(); if (hasTts) loadSdk().catch(() => {}); _start(); };
+
+  // ── 종료 화면에 오늘 대화 전문 보여 주기(분석 결과와 별도 칸이라 지워지지 않음)
+  const tx = document.createElement('div'); tx.id = 'doneTx';
+  $('doneBody').after(tx);
+  function renderTx() {
+    if (!log.length) { tx.innerHTML = ''; return; }
+    tx.innerHTML = '<h2>💬 오늘 대화 전문</h2><div class="card" style="display:flex;flex-direction:column;gap:8px">' + log.map(l =>
+      '<div class="msg ' + (l.who === 'AI' ? 'ai' : 'me') + '"><b>' + (l.who === 'AI' ? 'Sam' : 'Me') + '</b> ' + esc(l.text) + '</div>').join('') + '</div>';
+  }
+  const _end = endCall;
+  endCall = async function () { removeLive(); renderTx(); const r = await _end(); renderTx(); return r; };
+
+  // ── 끊기: 바로 종료 화면으로 넘어가고, 말하던 중이었으면 그 말까지 받아써서 대화에 넣은 뒤 저장·교정
+  let hanging = false;
   $('hangBtn').onclick = async () => {
-    const wasActive = active; active = false;
+    if (hanging) return; hanging = true;
+    const wasActive = active; active = false; clearInterval(tick);
     try { player.pause(); } catch (e) {}
+    try { speechSynthesis.cancel(); } catch (e) {}
+    const ctl = listenCtl;
+    show('done'); $('doneBody').innerHTML = ''; renderTx();
     let t = '';
-    if (listenCtl && listenCtl.finishText) { setStatus('📝 마지막 말 받아쓰는 중…'); t = await listenCtl.finishText(); }
-    else if (listenCtl && listenCtl.peek) t = listenCtl.peek();
-    if (t && wasActive) addMsg('Me', t);
-    micOff();
+    if (ctl && ctl.finishText) { $('doneStatus').textContent = '📝 마지막 말 받아쓰는 중…'; try { t = await ctl.finishText(); } catch (e) {} }
+    else if (ctl && ctl.peek) t = ctl.peek();
+    if (t && wasActive && !(log.length && log[log.length - 1].who === 'Me' && log[log.length - 1].text === t)) addMsg('Me', t);
+    micOff(); hanging = false;
     endCall();
   };
 
   // 상태 확인
-  _api({ action: 'status' }).then(j => { hasTts = !!(j.status && j.status.hasTts); if (!$('setup').hidden) fillSetup(); }).catch(() => {});
+  _api({ action: 'status' }).then(j => { hasTts = !!(j.status && j.status.hasTts); if (!$('setup').hidden) fillSetup(); if (hasTts) setTimeout(() => loadSdk().catch(() => {}), 1500); }).catch(() => {});
 })();

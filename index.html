@@ -59,7 +59,7 @@
     <div><label>말 끝 판단(초)</label><input id="f_s" type="number" step="0.1" min="1" max="6"></div>
     <div><label>말 속도</label><input id="f_r" type="number" step="0.05" min="0.6" max="1.3"></div>
   </div>
-  <div><label>대화 주제</label>
+  <div><label>목소리 (프리미엄·향상됨 목소리가 가장 자연스러움)</label><div class="row"><select id="f_voice"></select><button id="voiceTest" style="flex:0 0 auto">▶ 듣기</button></div></div><div><label>대화 주제</label>
     <select id="f_topic">
       <option value="mix">매번 다른 일상 주제</option>
       <option value="interview">대학원(박사) 면접 연습</option>
@@ -149,11 +149,11 @@ const fetchReview=()=>api({action:'review'}).then(j=>j.items);
 const postSubmit=payload=>api(payload);
 
 /* ───────── 음성 출력(TTS) ───────── */
-let voice=null;
+let voice=null, voiceList=[];
 function pickVoice(){
   const all=speechSynthesis.getVoices();
   const us=all.filter(v=>/^en[-_]US/i.test(v.lang));
-  voice=us.find(v=>/Google/i.test(v.name))||us.find(v=>/Samantha|Ava|Allison|Natural|Premium|Enhanced/i.test(v.name))||us[0]||all.find(v=>/^en/i.test(v.lang))||null;
+  const sc=v=>(/premium|프리미엄/i.test(v.name)?100:0)+(/enhanced|향상/i.test(v.name)?60:0)+(/Google|Natural|Neural/i.test(v.name)?50:0)+(/^(Ava|Zoe|Evan|Nathan|Joelle|Noelle|Allison|Susan|Tom|Aaron|Nicky)/i.test(v.name)?20:0)-(/Samantha|Fred|Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Junior|Ralph|Kathy|Trinoids|Whisper|Zarvox|Wobble|Organ|Superstar|Jester|Grandma|Grandpa|Rocko|Shelley|Flo|Eddy|Reed|Sandy|Good News/i.test(v.name)?40:0); voiceList=all.filter(v=>/^en/i.test(v.lang)).sort((a,b)=>(/^en[-_]US/i.test(b.lang)-/^en[-_]US/i.test(a.lang))*1000+sc(b)-sc(a)); voice=(cfg.voice&&voiceList.find(v=>v.name===cfg.voice))||voiceList[0]||null;
 }
 if('speechSynthesis' in window){pickVoice(); speechSynthesis.onvoiceschanged=pickVoice;}
 function speakChunk(text){
@@ -362,10 +362,10 @@ window.addEventListener('pagehide',()=>{
 
 /* ───────── 화면 연결 ───────── */
 function fillSetup(){
-  $('f_m').value=cfg.m; $('f_s').value=cfg.s; $('f_r').value=cfg.r; $('f_topic').value=cfg.topic; $('autoUrl').value=autoUrl();
+  $('f_m').value=cfg.m; $('f_s').value=cfg.s; $('f_r').value=cfg.r; $('f_topic').value=cfg.topic; pickVoice(); $('f_voice').innerHTML=voiceList.map(v=>'<option>'+esc(v.name)+' ('+v.lang+')</option>').join('')||'<option>목소리 없음</option>'; if(voice) $('f_voice').selectedIndex=voiceList.indexOf(voice); $('autoUrl').value=autoUrl();
 }
 function readSetup(){
-  cfg.m=+$('f_m').value||10; cfg.s=+$('f_s').value||2.2; cfg.r=+$('f_r').value||0.95; cfg.topic=$('f_topic').value; saveCfg();
+  cfg.m=+$('f_m').value||10; cfg.s=+$('f_s').value||2.2; cfg.r=+$('f_r').value||0.95; cfg.topic=$('f_topic').value; if(voiceList[$('f_voice').selectedIndex]) cfg.voice=voiceList[$('f_voice').selectedIndex].name; saveCfg(); pickVoice();
 }
 $('saveBtn').onclick=()=>{readSetup(); $('testOut').textContent='저장했습니다.';};
 $('testBtn').onclick=async()=>{
@@ -383,7 +383,7 @@ $('sendBtn').onclick=()=>{ if(listenCtl) listenCtl.finish(); else { skipSpeech=t
 $('redoBtn').onclick=()=>{ if(listenCtl) listenCtl.redo(); };
 $('retryBtn').onclick=()=>{ if(!active) return; loop(); };
 $('hangBtn').onclick=()=>{ if(hasLearnerTurn()) endCall(); else { active=false; clearInterval(tick); try{speechSynthesis.cancel()}catch(e){} if(listenCtl) listenCtl.finish(); show('ring'); } };
-$('againBtn').onclick=()=>show('ring');
+$('againBtn').onclick=()=>show('ring'); $('voiceTest').onclick=()=>{ if(active) return; readSetup(); active=true; speak('Hi Clair, this is Sam. How was your day today?').then(()=>{active=false;}); };
 
 let srv={hasKey:true};
 $('keyBtn').onclick=async()=>{

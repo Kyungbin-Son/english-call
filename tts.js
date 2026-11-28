@@ -117,6 +117,86 @@
   const rl = document.createElement('a'); rl.href = 'reader.html'; rl.className = 'ghost'; rl.textContent = '🔈 읽어 주기'; rl.style.cssText = 'color:var(--mut);font-size:14px;text-decoration:none';
   $('toSetup').after(rl);
 
+
+  // ── 음성 인식 안정화
+  // iOS Safari는 연속 모드가 불안정하고, 인식기를 매번 새로 만들면 두 번째부터 먹통이 되는 경우가 있어
+  // 인식기 하나를 재사용하고, 시작 전에 이전 세션이 끝나길 기다리며, 오디오 재생 요소를 비워 마이크를 넘긴다.
+  // 계속 실패하면 '🎤 눌러서 말하기' 버튼을 띄워 사용자 탭으로 시작한다(탭 시작은 iOS에서 항상 허용).
+  const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const H = {};
+  let R = null, rIdle = true, idleWaiters = [];
+  function getR() {
+    if (R) return R;
+    R = new SR(); R.lang = 'en-US'; R.interimResults = true; R.maxAlternatives = 1; R.continuous = !isIOS;
+    R.onstart = () => { rIdle = false; };
+    R.onend = () => { rIdle = true; const w = idleWaiters; idleWaiters = []; w.forEach(f => f()); if (H.end) H.end(); };
+    R.onresult = e => { if (H.result) H.result(e); };
+    R.onerror = e => { if (H.error) H.error(e); };
+    return R;
+  }
+  const waitIdle = () => rIdle ? Promise.resolve() : new Promise(r => { idleWaiters.push(r); setTimeout(r, 1500); });
+  async function startR() {
+    await waitIdle();
+    try { player.pause(); player.removeAttribute('src'); player.load(); } catch (e) {}
+    try { getR().start(); rIdle = false; }
+    catch (e) { try { R.abort(); } catch (_) {} rIdle = false; await waitIdle(); R.start(); rIdle = false; }
+  }
+  const mic = document.createElement('button');
+  mic.id = 'micBtn'; mic.className = 'primary'; mic.hidden = true; mic.textContent = '🎤 눌러서 말하기';
+  $('sendBtn').parentElement.before(mic);
+  let micHandler = null;
+  mic.onclick = () => { mic.hidden = true; if (micHandler) micHandler(); };
+
+  listen = function () {
+    return new Promise((resolve, reject) => {
+      let base = [], cur = '', interim = '', silenceT = null, finished = false, noHear = null, fails = 0;
+      const text = () => [...base, cur, interim].join(' ').replace(/\s+/g, ' ').trim();
+      const showMic = () => { if (!finished) { mic.hidden = false; setStatus('🎤 아래 버튼을 누르고 말해 주세요'); } };
+      const done = v => {
+        if (finished) return; finished = true;
+        clearTimeout(silenceT); clearTimeout(noHear); H.result = H.error = H.end = null; micHandler = null; mic.hidden = true;
+        try { R && R.abort(); } catch (e) {}
+        listenCtl = null; removeLive(); resolve(v);
+      };
+      const begin = () => startR().then(() => { clearTimeout(noHear); noHear = setTimeout(showMic, 12000); }).catch(() => { fails++; showMic(); });
+      micHandler = () => { fails = 0; begin(); };
+      H.result = e => {
+        const f = []; let it = '';
+        for (let i = 0; i < e.results.length; i++) {
+          const s = e.results[i][0].transcript.trim(); if (!s) continue;
+          if (e.results[i].isFinal) { if (f.length && s.toLowerCase().startsWith(f[f.length - 1].toLowerCase())) f[f.length - 1] = s; else f.push(s); }
+          else it = s;
+        }
+        cur = f.join(' '); interim = it; fails = 0;
+        clearTimeout(noHear); mic.hidden = true; setLive(text());
+        clearTimeout(silenceT); silenceT = setTimeout(() => done(text()), cfg.s * 1000);
+      };
+      H.error = e => {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+          finished = true; H.result = H.error = H.end = null; listenCtl = null; removeLive(); mic.hidden = true;
+          reject(new Error('마이크·음성 인식 권한이 꺼져 있어요. 아이폰 설정 → 앱 → Safari → 마이크(그리고 설정 → 개인정보 보호 → 음성 인식)를 허용해 주세요.'));
+        } else if (e.error !== 'no-speech' && e.error !== 'aborted') { fails++; setStatus('음성 인식 오류(' + e.error + ') — 다시 시도 중…'); }
+      };
+      H.end = () => {
+        if (finished) return;
+        if (cur) base.push(cur); else if (interim) base.push(interim);
+        cur = ''; interim = '';
+        if (fails >= 3) { showMic(); return; }
+        setTimeout(() => { if (!finished) begin(); }, 250); // 짧은 침묵으로 세션이 끝나도 말 끝 판단 시간까지 계속 듣기
+      };
+      listenCtl = { finish: () => done(text()), redo() { base = []; cur = ''; interim = ''; clearTimeout(silenceT); silenceT = null; setLive(''); }, peek: text };
+      begin();
+    });
+  };
+
+  // ── 끊기: 말하던 중이면 그 말까지 넣고, 항상 바로 저장·교정 화면으로
+  $('hangBtn').onclick = () => {
+    const live = listenCtl && listenCtl.peek ? listenCtl.peek() : '';
+    if (live && active) addMsg('Me', live);
+    try { player.pause(); } catch (e) {}
+    endCall();
+  };
+
   // 상태 확인
   _api({ action: 'status' }).then(j => { hasTts = !!(j.status && j.status.hasTts); if (!$('setup').hidden) fillSetup(); }).catch(() => {});
 })();

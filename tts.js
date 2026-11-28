@@ -189,11 +189,90 @@
     });
   };
 
-  // ── 끊기: 말하던 중이면 그 말까지 넣고, 항상 바로 저장·교정 화면으로
-  $('hangBtn').onclick = () => {
-    const live = listenCtl && listenCtl.peek ? listenCtl.peek() : '';
-    if (live && active) addMsg('Me', live);
+  // ── 서버 받아쓰기(Azure) 모드: 아이폰 브라우저 음성 인식이 두세 번 뒤 멈추는 문제를 피하려고
+  // 마이크를 직접 녹음 → 소리 크기로 말 시작·끝을 자동 감지 → 끝나면 서버에서 받아쓰기.
+  // (Azure 음성 키가 없을 때만 예전 브라우저 음성 인식을 씀)
+  let actx = null, mstream = null, msrc = null, proc = null, recOn = false, chunks = [], onLevel = null;
+  function ensureCtx() { try { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (e) {} }
+  async function micOn() {
+    ensureCtx();
+    if (mstream && mstream.getAudioTracks().some(t => t.readyState === 'live')) return;
+    mstream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    if (actx.state === 'suspended') { try { await actx.resume(); } catch (e) {} }
+    msrc = actx.createMediaStreamSource(mstream);
+    proc = actx.createScriptProcessor(4096, 1, 1);
+    proc.onaudioprocess = ev => {
+      const d = ev.inputBuffer.getChannelData(0);
+      if (recOn) chunks.push(new Float32Array(d));
+      if (onLevel) { let q = 0; for (let i = 0; i < d.length; i++) q += d[i] * d[i]; onLevel(Math.sqrt(q / d.length), d.length / actx.sampleRate); }
+    };
+    msrc.connect(proc); proc.connect(actx.destination);
+  }
+  function micOff() { try { proc && proc.disconnect(); msrc && msrc.disconnect(); } catch (e) {} if (mstream) mstream.getTracks().forEach(t => t.stop()); mstream = null; proc = null; msrc = null; }
+  function toWav16k(bufs, rate) {
+    let n = 0; bufs.forEach(b => n += b.length);
+    const all = new Float32Array(n); let pos = 0; bufs.forEach(b => { all.set(b, pos); pos += b.length; });
+    const ratio = rate / 16000, outLen = Math.floor(n / ratio), out = new Int16Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+      const a = Math.floor(i * ratio), z = Math.min(n, Math.floor((i + 1) * ratio)); let sum = 0, c = 0;
+      for (let j = a; j < z; j++) { sum += all[j]; c++; }
+      let v = c ? sum / c : 0; v = Math.max(-1, Math.min(1, v)); out[i] = v < 0 ? v * 0x8000 : v * 0x7FFF;
+    }
+    const buf = new ArrayBuffer(44 + out.length * 2), dv = new DataView(buf);
+    const w = (o, t) => { for (let i = 0; i < t.length; i++) dv.setUint8(o + i, t.charCodeAt(i)); };
+    w(0, 'RIFF'); dv.setUint32(4, 36 + out.length * 2, true); w(8, 'WAVE'); w(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); w(36, 'data'); dv.setUint32(40, out.length * 2, true);
+    new Int16Array(buf, 44).set(out);
+    return new Uint8Array(buf);
+  }
+  function toB64(u8) { let t = ''; for (let i = 0; i < u8.length; i += 0x8000) t += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(t); }
+
+  function listenServer() {
+    return new Promise((resolve, reject) => {
+      let finished = false, speaking = false, silentFor = 0, heard = 0, total = 0, calib = 0, calibN = 0, floor = 0.004, hintT = null;
+      const finish = async manual => {
+        if (finished) return ''; finished = true;
+        recOn = false; onLevel = null; clearTimeout(hintT); listenCtl = null;
+        const bufs = chunks; chunks = []; micOff();
+        if ((!heard && !manual) || !bufs.length) { removeLive(); resolve(''); return ''; }
+        setLive('📝 받아쓰는 중…'); setStatus('📝 받아쓰는 중…');
+        let text = '';
+        try { const j = await _api({ action: 'stt', audio: toB64(toWav16k(bufs, actx.sampleRate)) }); text = (j.text || '').trim(); }
+        catch (err) { setStatus('⚠️ 받아쓰기 실패: ' + err.message); }
+        removeLive(); resolve(text); return text;
+      };
+      listenCtl = { finish: () => { finish(true); }, finishText: () => finish(true), redo() { chunks = []; heard = 0; speaking = false; silentFor = 0; setLive('🎙️ 듣는 중…'); }, peek: () => '' };
+      onLevel = (rms, dt) => {
+        total += dt;
+        if (total < 0.4) { calib += rms; calibN++; floor = Math.min(0.02, Math.max(0.003, calib / calibN)); return; }
+        const th = Math.max(0.012, floor * 3.2);
+        if (rms > th) { if (!speaking) { speaking = true; setLive('🎙️ 말하는 중…'); } heard += dt; silentFor = 0; }
+        else if (speaking) { silentFor += dt; if (silentFor >= cfg.s && heard > 0.3) finish(false); }
+        if (total > 60) finish(false);
+      };
+      micOn().then(() => {
+        if (finished) { micOff(); return; }
+        chunks = []; recOn = true; setLive('🎙️ 듣는 중…');
+        hintT = setTimeout(() => { if (!heard && !finished) setStatus('🎙️ 듣고 있어요 — 말씀하시면 자동으로 넘어가요 (✋로 바로 보내기)'); }, 15000);
+      }).catch(err => {
+        finished = true; onLevel = null; listenCtl = null; removeLive();
+        reject(new Error('마이크를 쓸 수 없어요(' + (err.name || err.message) + '). 아이폰 설정에서 Safari 마이크를 허용해 주세요.'));
+      });
+    });
+  }
+  const listenBrowser = listen;
+  listen = function () { return (hasTts && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) ? listenServer() : listenBrowser(); };
+  $('answerBtn').onclick = () => { unlock(); ensureCtx(); _start(); };
+
+  // ── 끊기: 말하던 중이면 그 말까지 받아써서 넣고, 항상 바로 저장·교정 화면으로
+  $('hangBtn').onclick = async () => {
+    const wasActive = active; active = false;
     try { player.pause(); } catch (e) {}
+    let t = '';
+    if (listenCtl && listenCtl.finishText) { setStatus('📝 마지막 말 받아쓰는 중…'); t = await listenCtl.finishText(); }
+    else if (listenCtl && listenCtl.peek) t = listenCtl.peek();
+    if (t && wasActive) addMsg('Me', t);
+    micOff();
     endCall();
   };
 

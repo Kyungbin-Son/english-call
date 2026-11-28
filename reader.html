@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f172a">
+<title>읽어 주기</title>
+<style>
+  :root{--bg:#0f172a;--card:#1e293b;--line:#334155;--fg:#e2e8f0;--mut:#94a3b8;--acc:#22c55e;--blue:#38bdf8}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif}
+  main{max-width:640px;margin:0 auto;padding:20px 16px 40px;display:flex;flex-direction:column;gap:12px}
+  h1{font-size:22px;margin:0}
+  textarea,select,input{width:100%;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--fg);font-size:16px;padding:12px}
+  textarea{min-height:240px;resize:vertical;line-height:1.6}
+  label{font-size:13px;color:var(--mut)}
+  .row{display:flex;gap:10px;align-items:center}.row>*{flex:1}
+  button{border:0;border-radius:14px;padding:14px;font-size:16px;font-weight:600;background:var(--card);color:var(--fg)}
+  button.primary{background:var(--acc);color:#052e16}
+  #status{font-size:14px;color:var(--blue);min-height:21px}
+  a{color:var(--blue)}
+  .mut{color:var(--mut);font-size:13px}
+</style>
+</head>
+<body>
+<main>
+  <h1>🔈 읽어 주기</h1>
+  <p class="mut">영어 글을 붙여 넣으면 사람 같은 목소리로 읽어 줍니다. 토플 지문·논문 초록·면접 답변 연습용. (English Call과 같은 Azure 음성 키를 씁니다)</p>
+  <textarea id="txt" placeholder="여기에 영어 글을 붙여 넣으세요"></textarea>
+  <div class="row">
+    <div><label>목소리</label><select id="voice"></select></div>
+    <div><label>속도 <span id="rv">1.00</span>×</label><input id="rate" type="range" min="0.6" max="1.4" step="0.05" value="1"></div>
+  </div>
+  <div class="row">
+    <button class="primary" id="play">▶ 읽기</button>
+    <button id="stop">■ 정지</button>
+  </div>
+  <button id="dl">⬇ MP3로 만들기</button>
+  <div id="status"></div>
+  <div id="link"></div>
+  <p class="mut"><a href="./">← English Call로</a></p>
+</main>
+<script>
+{
+  const VOICES=[['en-US-AvaMultilingualNeural','Ava (미국·여)'],['en-US-AndrewMultilingualNeural','Andrew (미국·남)'],['en-US-EmmaMultilingualNeural','Emma (미국·여)'],['en-US-BrianMultilingualNeural','Brian (미국·남)'],['en-US-JennyNeural','Jenny (미국·여)'],['en-US-GuyNeural','Guy (미국·남)'],['en-GB-SoniaNeural','Sonia (영국·여)'],['en-GB-RyanNeural','Ryan (영국·남)'],['en-AU-NatashaNeural','Natasha (호주·여)'],['en-AU-WilliamNeural','William (호주·남)']];
+  const $=id=>document.getElementById(id);
+  const ls={get(k){try{return JSON.parse(localStorage.getItem(k)||'null')}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+  let EP=ls.get('englishCall.ep')||'';
+  { const h=new URLSearchParams(location.hash.slice(1)); if(h.get('e')){ EP=h.get('e'); ls.set('englishCall.ep',EP); } }
+  const pref=ls.get('reader.pref')||{};
+  $('voice').innerHTML=VOICES.map(v=>'<option value="'+v[0]+'">'+v[1]+'</option>').join('');
+  $('voice').value=pref.voice||VOICES[0][0]; $('rate').value=pref.rate||1; $('rv').textContent=(+$('rate').value).toFixed(2);
+  $('txt').value=ls.get('reader.text')||'';
+  const save=()=>{ ls.set('reader.pref',{voice:$('voice').value,rate:$('rate').value}); ls.set('reader.text',$('txt').value); };
+  $('rate').oninput=()=>{ $('rv').textContent=(+$('rate').value).toFixed(2); save(); };
+  $('voice').onchange=save; $('txt').oninput=save;
+  const setStatus=t=>$('status').textContent=t;
+  const rateStr=()=>{const p=Math.round(($('rate').value-1)*100); return (p>=0?'+':'')+p+'%';};
+
+  // 긴 글은 문장 단위로 1,500자 이하 조각으로 나눠 요청
+  function chunks(t){
+    const sents=t.replace(/\s+/g,' ').trim().match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/g)||[];
+    const out=[]; let cur='';
+    for(const s of sents){ if((cur+s).length>1500&&cur){ out.push(cur.trim()); cur=''; } cur+=s; while(cur.length>1500){ out.push(cur.slice(0,1500)); cur=cur.slice(1500); } }
+    if(cur.trim()) out.push(cur.trim()); return out;
+  }
+  async function tts(text){
+    if(!EP) throw new Error('서버 주소가 없습니다. English Call을 자동화용 주소로 한 번 연 뒤 다시 오세요.');
+    const r=await fetch(EP,{method:'POST',body:JSON.stringify({action:'tts',text,voice:$('voice').value,rate:rateStr()})});
+    const j=await r.json(); if(!j.ok) throw new Error(j.error||'음성 오류'); return j.audio;
+  }
+  const player=new Audio(); player.setAttribute('playsinline','');
+  let stopped=false;
+  const playB64=b64=>new Promise(res=>{ player.onended=player.onerror=()=>res(); player.src='data:audio/mpeg;base64,'+b64; const p=player.play(); if(p) p.catch(()=>res()); });
+
+  $('play').onclick=async()=>{
+    const parts=chunks($('txt').value); if(!parts.length) return;
+    stopped=false; player.src='data:audio/mpeg;base64,'; player.play().catch(()=>{}); // iOS 재생 잠금 해제
+    let next=tts(parts[0]);
+    for(let i=0;i<parts.length;i++){
+      if(stopped) break;
+      setStatus('준비 중… ('+(i+1)+'/'+parts.length+')');
+      let b64; try{ b64=await next; }catch(e){ setStatus('✘ '+e.message); return; }
+      if(i+1<parts.length) next=tts(parts[i+1]); // 다음 조각을 미리 요청해 끊김 줄이기
+      if(stopped) break;
+      setStatus('🔊 읽는 중 ('+(i+1)+'/'+parts.length+')');
+      await playB64(b64);
+    }
+    if(!stopped) setStatus('끝');
+  };
+  $('stop').onclick=()=>{ stopped=true; player.pause(); setStatus('정지'); };
+  $('dl').onclick=async()=>{
+    const parts=chunks($('txt').value); if(!parts.length) return;
+    const bufs=[];
+    try{
+      for(let i=0;i<parts.length;i++){ setStatus('MP3 만드는 중… ('+(i+1)+'/'+parts.length+')'); const b=atob(await tts(parts[i])); const u=new Uint8Array(b.length); for(let k=0;k<b.length;k++) u[k]=b.charCodeAt(k); bufs.push(u); }
+    }catch(e){ setStatus('✘ '+e.message); return; }
+    const url=URL.createObjectURL(new Blob(bufs,{type:'audio/mpeg'}));
+    const name='reading-'+new Date().toISOString().slice(0,10)+'.mp3';
+    $('link').innerHTML='<a href="'+url+'" download="'+name+'">'+name+' 저장 (길게 눌러 저장)</a>';
+    setStatus('완성 — 아래 링크로 저장하세요');
+  };
+}
+</script>
+</body>
+</html>

@@ -52,7 +52,7 @@
   const END_RE = /\s*\[\[?\s*END\s*\]\]?\s*/gi;
   api = async function (body) {
     if (body && body.action === 'chat') {
-      const b = Object.assign({}, body, { system: (body.system || '') + (cfg.coach !== false ? COACH_RULE : '') + END_RULE });
+      const b = Object.assign({}, body, { system: (body.system || '') + (cfg.coach !== false ? (typeof window.ecCoachRule === 'function' ? window.ecCoachRule(COACH_RULE) : COACH_RULE) : '') + END_RULE });
       if (useCloud()) Object.assign(b, { tts: true, voice: cloudVoice(), rate: rateStr() });
       const j = await _api(b);
       if (useCloud()) { lastAudio = j.audio || null; if (j.ttsError) console.warn('TTS:', j.ttsError); }

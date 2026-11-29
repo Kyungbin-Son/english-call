@@ -144,7 +144,7 @@
   async function startR() {
     await waitIdle();
     try { player.pause(); player.removeAttribute('src'); player.load(); } catch (e) {}
-    try { getR().start(); rIdle = false; }
+    try { getR().lang = window.EC_LANG || 'en-US'; R.start(); rIdle = false; }
     catch (e) { try { R.abort(); } catch (_) {} rIdle = false; await waitIdle(); R.start(); rIdle = false; }
   }
   const mic = document.createElement('button');
@@ -316,7 +316,7 @@
         const S = await loadSdk(); const tk = await getToken();
         if (finished) return;
         const sc = S.SpeechConfig.fromAuthorizationToken(tk.v, tk.r);
-        sc.speechRecognitionLanguage = 'en-US';
+        sc.speechRecognitionLanguage = window.EC_LANG || 'en-US';
         sc.setProfanity(S.ProfanityOption.Raw);
         push = S.AudioInputStream.createPushStream(S.AudioStreamFormat.getWaveFormatPCM(16000, 16, 1));
         rec = new S.SpeechRecognizer(sc, S.AudioConfig.fromStreamInput(push));
@@ -380,7 +380,7 @@
     endCall();
   };
 
-  window.EC = { _api, unlock, ensureCtx, micOff, cloudVoice, rateStr, hasTts: () => hasTts, listen: () => listen(),
+  window.EC = { sttMode: () => (!hasTts || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) ? 'browser' : (liveBroken ? 'server' : 'live'), _api, unlock, ensureCtx, micOff, cloudVoice, rateStr, hasTts: () => hasTts, listen: () => listen(),
     play: async b64 => { testing = true; try { await playB64(b64); } finally { testing = false; } } };
   { const sc = document.createElement('script'); sc.src = 'coach.js?v=1'; document.body.appendChild(sc); }
 

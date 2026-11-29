@@ -48,10 +48,11 @@
   // 대화 요청에 음성 합성 옵션을 붙이고, 돌아온 MP3를 다음 speak()에서 재생
   const _api = api;
   const END_RULE = '\n\nENDING THE CALL\n- If the learner says or clearly implies she wants to stop, has to go, is out of time, or wants to finish (in any wording), reply with one or two warm goodbye sentences and put [[END]] at the very end.\n- Also put [[END]] at the end whenever you say goodbye because an app note told you to end.\n- Never write [[END]] in any other case.';
+  const COACH_RULE = '\n\nCOACHING MODE (this overrides the earlier rule about not correcting)\n- She wants active speaking coaching, not just chat. When her last line has a clear grammar mistake, sounds unnatural or translated from Korean, or a plain word could be replaced by a common phrasal verb, collocation or richer word, start your reply with ONE short friendly coaching moment, for example: "Quick tip: we\'d usually say \'I went to the hospital yesterday.\' Can you say that?" or "A more natural way is \'I\'m trying to brush up on my English.\' Try it!"\n- Coach one thing at a time, and not every turn: skip it when her line was fine or the issue is tiny. About every second or third turn is right.\n- When you asked her to repeat, briefly confirm her repetition next turn (if it is still off, model it once more), then move the conversation on.\n- After a coaching moment, keep the conversation going with a question. Keep the whole turn under about 50 words.';
   const END_RE = /\s*\[\[?\s*END\s*\]\]?\s*/gi;
   api = async function (body) {
     if (body && body.action === 'chat') {
-      const b = Object.assign({}, body, { system: (body.system || '') + END_RULE });
+      const b = Object.assign({}, body, { system: (body.system || '') + (cfg.coach !== false ? COACH_RULE : '') + END_RULE });
       if (useCloud()) Object.assign(b, { tts: true, voice: cloudVoice(), rate: rateStr() });
       const j = await _api(b);
       if (useCloud()) { lastAudio = j.audio || null; if (j.ttsError) console.warn('TTS:', j.ttsError); }
@@ -253,8 +254,8 @@
         if (total < 0.4) { calib += rms; calibN++; floor = Math.min(0.02, Math.max(0.003, calib / calibN)); return; }
         const th = Math.max(0.012, floor * 3.2);
         if (rms > th) { if (!speaking) { speaking = true; setLive('🎙️ 말하는 중…'); } heard += dt; silentFor = 0; }
-        else if (speaking) { silentFor += dt; if (silentFor >= cfg.s && heard > 0.3) finish(false); }
-        if (total > 60) finish(false);
+        else if (speaking) { silentFor += dt; if (!cfg.manual && silentFor >= cfg.s && heard > 0.3) finish(false); }
+        if (total > (cfg.manual ? 240 : 90)) finish(false);
       };
       micOn().then(() => {
         if (finished) { micOff(); return; }
@@ -289,6 +290,9 @@
     st.pos = pos - d.length;
     return new Int16Array(out).buffer;
   }
+  // 말이 이어질 것 같은 끝(접속사·관사·전치사·um 등)이면 1초만 더 기다림
+  const TRAIL = /\b(um+|uh+|er+|ah+|hmm+|and|but|so|because|cause|or|like|i mean|you know|the|a|an|to|of|for|with|in|on|at|about|my|your|i|i'm|is|was|are|that|which|if|when|than|very|really|kind of|sort of)$/i;
+  const waitMs = t => { const tail = String(t || '').toLowerCase().replace(/[^a-z' ]/g, ' ').replace(/\s+/g, ' ').trim(); return (cfg.s + (TRAIL.test(tail) ? 1 : 0)) * 1000; };
   function listenLive() {
     return new Promise((resolve, reject) => {
       let finished = false, finals = [], interim = '', silenceT = null, hintT = null, capT = null, rec = null, push = null, started = false;
@@ -306,7 +310,7 @@
         console.warn('실시간 받아쓰기 → 말 끝난 뒤 받아쓰기로 전환:', why);
         micOff(); listenServer().then(resolve, reject);
       };
-      const bump = () => { clearTimeout(silenceT); silenceT = setTimeout(() => { if (text()) finish(); }, cfg.s * 1000); };
+      const bump = () => { clearTimeout(silenceT); if (cfg.manual) return; silenceT = setTimeout(() => { if (text()) finish(); }, waitMs(text())); };
       listenCtl = { finish: () => { finish(); }, finishText: finish, redo() { finals = []; interim = ''; clearTimeout(silenceT); setLive('🎙️ 듣는 중…'); }, peek: text };
       (async () => {
         const S = await loadSdk(); const tk = await getToken();
@@ -331,7 +335,7 @@
         started = true;
         setLive('🎙️ 듣는 중…');
         hintT = setTimeout(() => { if (!text() && !finished) setStatus('🎙️ 듣고 있어요 — 말씀하시면 글자가 바로 나타나요 (✋로 바로 보내기)'); }, 15000);
-        capT = setTimeout(() => { if (!finished) finish(); }, 90000);
+        capT = setTimeout(() => { if (!finished) finish(); }, cfg.manual ? 240000 : 120000);
       })().catch(err => {
         if (finished) return;
         if (err && /NotAllowed|Permission|마이크/.test(String(err.name || err.message))) { finished = true; cleanup(); close(); micOff(); removeLive(); reject(new Error('마이크를 쓸 수 없어요(' + (err.name || err.message) + '). 아이폰 설정에서 Safari 마이크를 허용해 주세요.')); return; }
@@ -375,6 +379,10 @@
     micOff(); hanging = false;
     endCall();
   };
+
+  window.EC = { _api, unlock, ensureCtx, micOff, cloudVoice, rateStr, hasTts: () => hasTts, listen: () => listen(),
+    play: async b64 => { testing = true; try { await playB64(b64); } finally { testing = false; } } };
+  { const sc = document.createElement('script'); sc.src = 'coach.js?v=1'; document.body.appendChild(sc); }
 
   // 상태 확인
   _api({ action: 'status' }).then(j => { hasTts = !!(j.status && j.status.hasTts); if (!$('setup').hidden) fillSetup(); if (hasTts) setTimeout(() => loadSdk().catch(() => {}), 1500); }).catch(() => {});

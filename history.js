@@ -38,11 +38,12 @@
       const c = (data.corrections || []).slice();
       const active = c.filter(x => x.status !== 'mastered').sort((a, b) => a.nextReview - b.nextReview);
       const done = c.filter(x => x.status === 'mastered').sort((a, b) => b.lastReviewed - a.lastReviewed);
-      h += '<p class="mut">복습 중 ' + active.length + '개 · 졸업 ' + done.length + '개 — 다음 복습일이 된 항목은 통화 첫머리에 Sam이 퀴즈로 물어봅니다.</p>';
+      h += '<p class="mut">복습 중 ' + active.length + '개 · 졸업 ' + done.length + '개 — 다음 복습일이 된 항목은 통화 첫머리에 Sam이 퀴즈로 물어보고, 수신 화면의 \'🔁 복습 연습\'에서 언제든 따라 말하기로 연습할 수 있어요.</p>';
       if (!c.length) h += '<p class="mut">아직 교정 항목이 없어요. 통화를 하면 쌓입니다.</p>';
-      const card = x => '<div class="corr"><div><s>' + e(x.original) + '</s></div><div>→ <b>' + e(x.corrected) + '</b>' +
+      const card = x => '<div class="corr">' + (x.type === 'expr' ? '<div class="mut">💬 ' + e(x.original) + '</div><div><b>' + e(x.corrected) + '</b>' : '<div><s>' + e(x.original) + '</s></div><div>→ <b>' + e(x.corrected) + '</b>') +
         (x.status === 'mastered' ? '<span class="pill ok">졸업</span>' : '<span class="pill">다음 복습 ' + day(x.nextReview) + ' · 연속 정답 ' + (x.correctStreak || 0) + '</span>') +
-        '</div><div class="mut">' + e(x.explanation_ko) + '</div></div>';
+        '</div>' + ((x.alternatives || []).length ? '<div class="mut">🔁 이렇게도: ' + x.alternatives.map(e).join(' / ') + '</div>' : '') +
+        (x.example ? '<div class="mut">📝 예문: ' + e(x.example) + '</div>' : '') + '<div class="mut">' + e(x.explanation_ko) + '</div></div>';
       if (active.length) h += '<h2>복습 중</h2>' + active.map(card).join('');
       if (done.length) h += '<h2>졸업한 표현</h2>' + done.map(card).join('');
     } else {
@@ -51,10 +52,11 @@
       h += s.map(x => {
         const r = x.result || {};
         const corr = (r.corrections || []).map(c => '<div class="corr"><div><s>' + e(c.original) + '</s></div><div>→ <b>' + e(c.corrected) + '</b></div><div class="mut">' + e(c.explanation_ko) + '</div></div>').join('');
+        const exprs = (r.expressions || []).map(x => '<div class="corr"><div class="mut">💬 ' + e(x.situation_ko) + '</div><div><b>' + e(x.expression) + '</b></div><div class="mut">' + e(x.meaning_ko) + '</div></div>').join('');
         const good = (r.good_expressions || []).length ? '<div class="mut" style="margin-top:6px">👍 ' + r.good_expressions.map(e).join(' · ') + '</div>' : '';
         return '<details class="hitem"><summary><b>' + fmtDate(x.date) + '</b> <span class="hmeta">' + Math.round((x.durationSec || 0) / 60) + '분' +
           (x.status !== 'done' ? ' · 분석 대기' : '') + '</span><div class="hmeta">' + e(x.summary_ko || '') + '</div></summary>' +
-          corr + good + (x.transcript ? '<div class="tr">' + e(x.transcript) + '</div>' : '') + '</details>';
+          corr + exprs + good + (x.transcript ? '<div class="tr">' + e(x.transcript) + '</div>' : '') + '</details>';
       }).join('');
     }
     $('histBody').innerHTML = h;

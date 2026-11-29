@@ -18,7 +18,23 @@
   const isMode = () => !!MODES[cfg.topic];
 
   /* ───── 자료 읽기 ───── */
-  const getD = () => { try { return localStorage.getItem(LS_D) || ''; } catch (x) { return ''; } };
+  // 원격 자료: 저장소의 dossier.enc를 이 폰에 저장된 서버 주소(EP)로 풀어서 씀(주소를 모르면 못 풂).
+  let REMOTE = '';
+  const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  async function loadRemote() {
+    try {
+      if (typeof EP === 'undefined' || !EP || !(window.crypto && crypto.subtle)) return;
+      const r = await fetch('dossier.enc?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) return;
+      const j = await r.json();
+      const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(EP), 'PBKDF2', false, ['deriveKey']);
+      const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64(j.salt), iterations: 200000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+      const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(j.iv) }, key, b64(j.ct));
+      REMOTE = new TextDecoder().decode(pt);
+    } catch (x) { console.warn('dossier:', x); }
+    try { info(); ringText(); } catch (x) {}
+  }
+  const getLocal = () => { try { return localStorage.getItem(LS_D) || ''; } catch (x) { return ''; } };
+  const getD = () => REMOTE || getLocal();
   const setD = v => { try { v ? localStorage.setItem(LS_D, v) : localStorage.removeItem(LS_D); } catch (x) {} };
   function sections(text) {
     const out = {}; let cur = '_head';
@@ -62,17 +78,17 @@
 
   const card = document.createElement('div');
   card.className = 'card'; card.id = 'dossierCard';
-  card.innerHTML = '<label>면접 자료 (교수·랩·내 연구·예상 질문) — 이 폰에만 저장</label>' +
+  card.innerHTML = '<label>면접 자료 (교수·랩·내 연구·예상 질문) — 자동으로 불러옴. 아래 칸은 자동 자료가 없을 때만 씀</label>' +
     '<textarea id="f_dossier" rows="4" style="width:100%;box-sizing:border-box;font-size:13px" placeholder="Claude가 만들어 준 면접 자료 전체를 여기에 붙여 넣으세요"></textarea>' +
     '<div class="row"><button id="dPaste">📋 붙여넣기</button><button id="dSave">자료 저장</button><button id="dClear">지우기</button></div>' +
     '<div class="mut" id="dInfo"></div>';
   sel.closest('div').after(card);
   function info() {
     const d = getD();
-    if (!d) { $('dInfo').textContent = '저장된 자료 없음 — 교수 면접 모드는 일반 질문으로만 진행됩니다.'; return; }
+    if (!d) { $('dInfo').textContent = '자료 없음 — 교수 면접 모드는 일반 질문으로만 진행됩니다.'; return; }
     const s = sections(d); const ver = (d.match(/SAM DOSSIER\s+(v[\d.]+\s*\([^)]*\))/) || [])[1] || '';
     const cnt = k => questions(s[MODES[k].sec] || '', MODES[k].prefix).length;
-    $('dInfo').textContent = `✔ 저장됨 ${ver} · ${d.length.toLocaleString()}자 · 질문 Grenyer ${cnt('grenyer')} · Sellbom ${cnt('sellbom')} · 연구 ${cnt('research')}`;
+    $('dInfo').textContent = `✔ ${REMOTE ? '자동 자료' : '직접 넣은 자료'} ${ver} · ${d.length.toLocaleString()}자 · 질문 Grenyer ${cnt('grenyer')} · Sellbom ${cnt('sellbom')} · 연구 ${cnt('research')}`;
   }
   $('dPaste').onclick = async () => { try { const t = await navigator.clipboard.readText(); if (t) $('f_dossier').value = t; } catch (x) { $('dInfo').textContent = '붙여넣기 권한이 없어요. 칸을 길게 눌러 직접 붙여 넣으세요.'; } };
   $('dSave').onclick = () => { const v = $('f_dossier').value.trim(); if (!v) { $('dInfo').textContent = '칸이 비어 있어요.'; return; } setD(v); $('f_dossier').value = ''; info(); };
@@ -80,6 +96,7 @@
   const _fill = fillSetup;
   fillSetup = function () { _fill(); info(); };
   info();
+  loadRemote();
 
   function ringText() {
     const m = MODES[cfg.topic]; if (!m) return;

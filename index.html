@@ -9,7 +9,7 @@
   :root{--bg:#0f172a;--card:#1e293b;--line:#334155;--fg:#e2e8f0;--mut:#94a3b8;--acc:#22c55e;--red:#ef4444;--blue:#38bdf8;--yel:#facc15}
   *{box-sizing:border-box}
   html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif}
-  section{min-height:100%;padding:24px 18px calc(24px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px;max-width:560px;margin:0 auto}
+  section{min-height:100%;min-height:100dvh;padding:calc(20px + env(safe-area-inset-top)) 18px calc(20px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px;max-width:560px;margin:0 auto}
   [hidden]{display:none!important}
   h1{font-size:22px;margin:0}
   h2{font-size:17px;margin:8px 0 0}
@@ -22,11 +22,21 @@
   .row{display:flex;gap:10px}.row>*{flex:1}
   .mut{color:var(--mut);font-size:13px}
   .card{background:var(--card);border-radius:14px;padding:14px}
-  /* ring */
-  #ring{justify-content:center;align-items:center;text-align:center}
-  .avatar{width:120px;height:120px;border-radius:50%;background:linear-gradient(135deg,#38bdf8,#22c55e);display:grid;place-items:center;font-size:52px;animation:pulse 1.6s infinite}
+  .sw{display:flex;align-items:center;gap:10px;margin:8px 0;color:var(--fg);font-size:15px}.sw input{width:auto;transform:scale(1.3)}
+  /* ring — 가운데 정렬, 글씨 최소화 */
+  .ringMain{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:8px}
+  .avatar{width:128px;height:128px;border-radius:50%;background:linear-gradient(135deg,#38bdf8,#22c55e);display:grid;place-items:center;font-size:56px;animation:pulse 1.6s infinite;margin-bottom:10px}
   @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(34,197,94,.6)}70%{box-shadow:0 0 0 28px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}
-  .answer{width:84px;height:84px;border-radius:50%;font-size:34px;padding:0}
+  #ring h1{font-size:28px;font-weight:700}
+  #ringInfo{margin:0;font-size:15px}
+  .answerRow{display:flex;gap:56px;justify-content:center;margin-top:36px}
+  .ans{display:flex;flex-direction:column;align-items:center;gap:10px;font-size:14px;color:var(--fg)}
+  .answer{width:80px;height:80px;border-radius:50%;font-size:32px;padding:0}
+  .answer.coach{background:#334155}
+  #pendingInfo:empty{display:none}
+  .dock{display:flex;justify-content:space-around;border-top:1px solid var(--line);padding-top:10px}
+  .dock button,.dock a{background:none;border:0;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;font-weight:500;color:var(--mut);padding:6px 12px;text-decoration:none;cursor:pointer}
+  .dock .ic{font-size:22px;line-height:1}
   /* call */
   .top{display:flex;justify-content:space-between;align-items:center}
   #clock{font-variant-numeric:tabular-nums;font-size:20px;font-weight:700}
@@ -34,11 +44,18 @@
   #log{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding-bottom:6px}
   .msg{padding:10px 12px;border-radius:12px;max-width:88%;white-space:pre-wrap;word-break:break-word}
   .ai{background:var(--card);align-self:flex-start}
+  .ai.cut{opacity:.7}
   .me{background:#14532d;align-self:flex-end}
   .live{background:transparent;border:1px dashed var(--line);align-self:flex-end;color:var(--mut)}
+  .ctlRow{display:flex;justify-content:space-around;align-items:flex-start}
+  .ctl{background:none;padding:2px;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:12px;font-weight:500;color:var(--mut)}
+  .ctl .ic{width:54px;height:54px;border-radius:50%;background:var(--card);display:grid;place-items:center;font-size:22px}
+  .ctl.on .ic{background:var(--blue)}
+  .hang{width:70px;height:70px;border-radius:50%;padding:0;font-size:28px;align-self:center;margin-top:4px}
   /* done */
-  .corr{border-left:3px solid var(--yel);padding:8px 10px;margin:8px 0;background:#0b1222;border-radius:8px}
+  .corr{border-left:3px solid var(--yel);padding:10px 12px;margin:10px 0;background:#0b1222;border-radius:8px;font-size:16px}
   .corr s{color:#fca5a5}.corr b{color:#86efac}
+  .corr .mut{font-size:15px}
   .ok{color:#86efac}.bad{color:#fca5a5}
 </style>
 </head>
@@ -56,9 +73,12 @@
   <div class="mut" id="sheetLink"></div>
   <div class="row">
     <div><label>통화 길이(분)</label><input id="f_m" type="number" min="3" max="30"></div>
-    <div><label>말 끝 판단(초)</label><input id="f_s" type="number" step="0.1" min="1" max="6"></div>
+    <div><label>반응 속도</label><select id="f_pace"><option value="fast">빠르게</option><option value="normal">보통</option><option value="relaxed">여유 있게</option></select></div>
     <div><label>말 속도</label><input id="f_r" type="number" step="0.05" min="0.6" max="1.3"></div>
   </div>
+  <div class="mut">반응 속도: 문장이 끝난 것 같으면 바로 답하고, "and·because·the…"처럼 말이 이어질 것 같으면 더 기다립니다. 바로 답했는데 내가 이어서 말하면 Sam이 답을 접고 계속 들어요.</div>
+  <label class="sw"><input type="checkbox" id="f_barge"> Sam이 말할 때 끼어들면 멈추고 듣기</label>
+  <div class="mut" style="margin-top:-6px">켜면 통화 내내 마이크가 켜져 있어요. Sam 목소리가 작아지거나 혼자 멈추면 끄거나 이어폰을 쓰세요.</div>
   <div><label>목소리 (프리미엄·향상됨 목소리가 가장 자연스러움)</label><div class="row"><select id="f_voice"></select><button id="voiceTest" style="flex:0 0 auto">▶ 듣기</button></div></div><div><label>대화 주제</label>
     <select id="f_topic">
       <option value="mix">매번 다른 일상 주제</option>
@@ -80,13 +100,22 @@
 
 <!-- 2. 전화 수신 화면 -->
 <section id="ring" hidden>
-  <div class="avatar">🗣️</div>
-  <h1>Sam is calling…</h1>
-  <p class="mut" id="ringInfo">오늘의 영어 통화</p>
-  <button class="primary answer" id="answerBtn" aria-label="받기">📞</button>
-  <p class="mut">받기를 누르면 바로 시작합니다. (브라우저 정책상 소리는 한 번 눌러야 나옵니다)</p>
-  <p class="mut" id="pendingInfo"></p>
-  <button class="ghost" id="toSetup">⚙️ 설정</button>
+  <div class="ringMain">
+    <div class="avatar">🗣️</div>
+    <h1>Sam is calling…</h1>
+    <p class="mut" id="ringInfo">오늘의 영어 통화</p>
+    <div class="answerRow">
+      <div class="ans"><button class="primary answer" id="answerBtn" aria-label="그냥 통화">📞</button><span>그냥 통화</span></div>
+      <div class="ans"><button class="answer coach" id="coachCallBtn" aria-label="교정 통화">🛠</button><span>교정 통화</span></div>
+    </div>
+    <p class="mut" id="pendingInfo"></p>
+  </div>
+  <nav class="dock">
+    <button id="drillBtn"><span class="ic">🎧</span>복습</button>
+    <button id="histBtn"><span class="ic">📚</span>노트</button>
+    <a id="readerLink" href="reader.html"><span class="ic">🔈</span>읽기</a>
+    <button id="toSetup"><span class="ic">⚙️</span>설정</button>
+  </nav>
 </section>
 
 <!-- 3. 통화 중 -->
@@ -94,19 +123,18 @@
   <div class="top"><span id="clock">00:00</span><span class="mut" id="topicLabel"></span></div>
   <div id="status"></div>
   <div id="log"></div>
-  <div class="row">
-    <button id="sendBtn">✋ 말 끝(보내기)</button>
-    <button id="redoBtn">↺ 다시 말하기</button>
+  <div class="ctlRow">
+    <button class="ctl" id="sendBtn"><span class="ic">✋</span>보내기</button>
+    <button class="ctl" id="redoBtn"><span class="ic">↺</span>다시 말하기</button>
+    <button class="ctl" id="koBtn"><span class="ic">🇰🇷</span><span class="lb">한국어로</span></button>
   </div>
-  <div class="row">
-    <button id="retryBtn" hidden>다시 시도</button>
-    <button class="danger" id="hangBtn">끊기</button>
-  </div>
+  <button id="retryBtn" hidden>다시 시도</button>
+  <button class="danger hang" id="hangBtn" aria-label="끊기"><span style="display:inline-block;transform:rotate(135deg)">📞</span></button>
 </section>
 
 <!-- 4. 종료·교정 -->
 <section id="done" hidden>
-  <h1>📋 오늘의 교정</h1>
+  <h1>📋 오늘의 통화 분석</h1>
   <div id="doneStatus" class="mut"></div>
   <div id="doneBody"></div>
   <button class="primary" id="againBtn">처음 화면으로</button>
@@ -116,7 +144,8 @@
 'use strict';
 /* ───────── 설정 ───────── */
 const LS_CFG='englishCall.cfg.v1', LS_PENDING='englishCall.pending.v1';
-const DEFAULTS={m:10,s:2.2,r:0.95,topic:'mix'};
+const DEFAULTS={m:10,pace:'normal',barge:true,r:0.95,topic:'mix'};
+const PACE_K={fast:0.75,normal:1,relaxed:1.4}, PACE_S={fast:1.2,normal:1.6,relaxed:2.4}; // 대기 배율 / (예비 받아쓰기용) 무음 초
 const $=id=>document.getElementById(id);
 const store={
   get(k){try{return JSON.parse(localStorage.getItem(k)||'null')}catch(e){return null}},
@@ -129,7 +158,7 @@ let EP=store.get('englishCall.ep')||'';
 let cfg=loadCfg();
 function loadCfg(){
   const c=Object.assign({},DEFAULTS,store.get(LS_CFG)||{});
-  c.m=+c.m||10; c.s=+c.s||2.2; c.r=+c.r||0.95; return c;
+  c.m=+c.m||10; c.r=+c.r||0.95; if(!PACE_K[c.pace]) c.pace='normal'; c.s=PACE_S[c.pace]; return c;
 }
 function saveCfg(){store.set(LS_CFG,cfg)}
 function autoUrl(){return location.origin+location.pathname+'#e='+encodeURIComponent(EP)}
@@ -231,25 +260,40 @@ RULES
 - Her words come from speech recognition and may contain mis-heard words. If a line looks garbled, ask her naturally to say it again.
 - Lines in [square brackets] are notes from the app, not from the learner. Follow them but never mention them.
 `;
-  if(review.length){
-    p+=`
-QUICK REVIEW FIRST (about 2 minutes)
-After a one-sentence greeting, say you'll start with a quick review of a few expressions from last time. Go through the items below one at a time. For each, set up a short situation or ask a question that naturally requires the target expression, WITHOUT saying the natural version first. If she produces it correctly (or equally natural), praise briefly and move on. If not, say the natural version once and ask her to say it again, then move on.
-`;
-    review.forEach((it,i)=>{p+=`${i+1}. She said: "${it.original}" -> Natural: "${it.corrected}"${it.explanation?` (point: ${it.explanation})`:''}\n`;});
-    p+=`After the review, move on to free conversation.\n`;
-  } else p+=`\nStart with a one-sentence greeting, then go straight into conversation.\n`;
+  if(review.length) p+=ecReviewBlock(review,'move on to free conversation');
+  else p+=`\nStart with a one-sentence greeting, then go straight into conversation.\n`;
   p+=`\nTOPIC for the free conversation: ${topic}.\n`;
   return p;
+}
+// 지난 교정 항목: 교정 통화는 퀴즈, 그냥 통화는 선생님처럼 짚어 주기만(묻지 않음)
+function ecReviewBlock(review, after){
+  if(!review.length) return '';
+  const line=(it,i)=>`${i+1}. She said: "${it.original}" -> Natural: "${it.corrected}"${it.explanation?` (point: ${it.explanation})`:''}\n`;
+  let p;
+  if(cfg.coach){
+    p=`\nQUICK REVIEW FIRST (about 2 minutes, as Sam the friendly tutor)\nAfter a one-sentence greeting, say you'll start with a quick review of a few expressions from last time. Go through the items below one at a time. For each, set up a short situation or ask a question that naturally requires the target expression, WITHOUT saying the natural version first. If she produces it correctly (or equally natural), praise briefly and move on. If not, say the natural version once and ask her to say it again, then move on.\n`;
+    review.forEach((it,i)=>{p+=line(it,i);});
+  } else {
+    p=`\nQUICK RECAP FROM LAST TIME (plain conversation mode: this is NOT a quiz)\nRight after a one-sentence greeting, go over the expressions below like a friendly teacher reminding her, all within your first one or two turns. For each: "Last time you said '...'; a more natural way is '...'." Add a few words on why only if it really helps. Do NOT ask her to say, repeat or produce them, and never test her. Keep the whole recap under about 70 words, then ask your first conversation question.\n`;
+    review.slice(0,3).forEach((it,i)=>{p+=line(it,i);});
+  }
+  return p+`After that, ${after}.\n`;
 }
 
 /* ───────── 통화 진행 ───────── */
 let active=false, ending=false, warned=false, convo=[], log=[], review=[], sessionId='', startedAt=0, topic='', tick=null, wakeLock=null, submitted=false;
 function setStatus(t){$('status').textContent=t}
 function addMsg(who,text){
-  log.push({who,text});
   const d=document.createElement('div'); d.className='msg '+(who==='AI'?'ai':'me'); d.textContent=text;
+  log.push({who,text,el:d});
   $('log').appendChild(d); d.scrollIntoView({block:'end'});
+}
+// 마지막 말풍선 지우기(이어 말하기로 합칠 때)
+function popMsg(who){
+  for(let i=log.length-1;i>=0;i--) if(log[i].who===who){
+    const el=log[i].el; if(el){ let n=el.nextElementSibling; while(n&&n.classList.contains('tip')){const x=n.nextElementSibling;n.remove();n=x;} el.remove(); }
+    log.splice(i,1); return;
+  }
 }
 function setLive(t){let d=$('live'); if(!d){d=document.createElement('div');d.id='live';d.className='msg live';$('log').appendChild(d);} d.textContent=t||'…'; d.scrollIntoView({block:'end'});}
 function removeLive(){const d=$('live'); if(d) d.remove();}
@@ -267,6 +311,7 @@ async function startCall(){
   try{speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(' '));}catch(e){}
   try{ if(navigator.wakeLock) wakeLock=await navigator.wakeLock.request('screen'); }catch(e){}
   active=true; ending=false; warned=false; submitted=false; convo=[]; log=[]; $('log').innerHTML='';
+  lastSaid=''; carry=''; bargeNote=''; spec=null; specN=0; pendingKey='';
   sessionId=new Date().toISOString().slice(0,10)+'-'+Math.random().toString(36).slice(2,8);
   startedAt=Date.now(); topic=pickTopic();
   $('topicLabel').textContent={mix:'일상',interview:'면접',academic:'연구·임상',free:'자유'}[cfg.topic]||'';
@@ -278,33 +323,98 @@ async function startCall(){
   loop();
 }
 
+/* ───────── 턴 주고받기 ─────────
+ * - 말 끝 판단은 tts.js의 받아쓰기가 함(문장이 끝난 것 같으면 짧게, 말이 이어질 것 같으면 길게 기다림).
+ * - 잠깐 멈췄을 때 Sam의 답을 미리 요청해 두고(speculate), 확정된 말이 같으면 그 답을 바로 씀.
+ * - 확정 직후 내가 이어서 말하면(답 기다리는 중 또는 Sam이 말하기 시작한 직후) Sam 답을 버리고 이어 듣고 합침.
+ * - Sam이 한참 말하는 중에 끼어들면 Sam이 멈추고, 어디까지 말했는지 대화 기록에 남긴 뒤 내 말을 들음. */
+const BYE_RE=/\b(good ?bye|bye bye|hang up|gotta go|have to go now)\b/i;
+let lastSaid='', carry='', bargeNote='', spec=null, specN=0, pendingKey='', commitAt=0, prevWarned=false, prevEnding=false;
+const turnKey=s=>String(s||'').toLowerCase().replace(/[^a-z0-9가-힣' ]/g,' ').replace(/\s+/g,' ').trim();
+function notesFor(said, meta){
+  const el=(Date.now()-startedAt)/1000; let n='', end=false, warn=false;
+  if(el>=cfg.m*60 || BYE_RE.test(said)){ n+='\n[App note: time to end the call. Respond briefly to what she said, then say a warm goodbye. Do not ask a new question.]'; end=true; }
+  else if(!warned && el>=cfg.m*60-60){ n+='\n[App note: about one minute left. Start wrapping up the topic.]'; warn=true; }
+  if(bargeNote) n+='\n'+bargeNote;
+  if(meta&&meta.trailed&&!end) n+='\n[App note: she trailed off mid-sentence and seems stuck. Follow WHEN SHE GETS STUCK: guess what she meant, give one natural way to say it, then move on. Do not ask her to repeat it.]';
+  return {n,end,warn};
+}
+const chatReq=(sys,contents)=>api({action:'chat',contents,system:sys,spec:true});
+function speculate(sys, partial){
+  if(!active||cfg.manual||specN>=2) return;
+  const said=(carry?carry+' ':'')+partial, nt=notesFor(said,null);
+  if(nt.end) return;                                    // 끝인사는 확정된 뒤에
+  const key=turnKey(said)+'|'+nt.n;
+  if(spec&&spec.key===key) return;
+  const p=chatReq(sys, convo.concat([{role:'user',parts:[{text:said+nt.n}]}])); p.catch(()=>{});
+  spec={key,p}; specN++;
+}
+// 확정했던 내 말을 되돌려 이어 듣기 상태로
+function resumeTurn(onset){
+  if(convo.length&&convo[convo.length-1].role==='model'){ convo.pop(); popMsg('AI'); }
+  if(convo.length&&convo[convo.length-1].role==='user'&&lastSaid){ convo.pop(); popMsg('Me'); }
+  carry=lastSaid; lastSaid=''; warned=prevWarned; ending=prevEnding;
+  if(window.EC) EC.prebufFrom=onset||0;
+}
+async function speakWatched(text){
+  const g=(window.EC&&EC.watchSpeech)?EC.watchSpeech('play'):null;
+  if(!g){ await speak(text); return null; }
+  let hit=null;
+  g.p.then(x=>{ hit=x; skipSpeech=true; if(EC.stopAudio) EC.stopAudio(); try{speechSynthesis.cancel()}catch(e){} });
+  const t0=Date.now();
+  await speak(text); g.cancel();
+  if(!hit) return null;
+  const pl=hit.play||{}, played=(pl.t!=null&&isFinite(pl.t))?pl.t*1000:(hit.at-t0);
+  const frac=(pl.d&&isFinite(pl.d))?Math.min(1,pl.t/pl.d):Math.min(1,played/Math.max(1500,text.length*65));
+  const w=text.split(/\s+/), spoken=w.slice(0,Math.max(1,Math.round(w.length*frac))).join(' ');
+  return {early: played<1300 && lastSaid && (Date.now()-commitAt)<10000, spoken, onset:hit.onset};
+}
+
 async function loop(){
   const sys=systemPrompt(review, topic);
   $('retryBtn').hidden=true;
+  window.ecSpeculate=t=>{ if((window.EC_LANG||'en-US')==='en-US') speculate(sys,t); };
   while(active){
-    // 마지막 턴이 학습자면 Sam이 답하고, Sam이면(듣기 실패 후 재시도) 바로 듣기로
     if(convo[convo.length-1].role==='user'){
       setStatus('Sam이 생각 중…');
-      let reply;
-      try{ reply=await gemini(convo, sys); }
-      catch(e){ if(!active) return; setStatus('⚠️ '+e.message); $('retryBtn').hidden=false; return; }
+      let p=(spec&&spec.key===pendingKey)?spec.p.catch(()=>chatReq(sys,convo)):chatReq(sys,convo);
+      spec=null;
+      const g=(lastSaid&&window.EC&&EC.watchSpeech)?EC.watchSpeech('wait'):null;
+      let r;
+      try{ r=await Promise.race([p.then(j=>({j})), g?g.p.then(x=>({cont:x})):new Promise(()=>{})]); }
+      catch(e){ g&&g.cancel(); if(!active) return; setStatus('⚠️ '+e.message); $('retryBtn').hidden=false; return; }
+      g&&g.cancel();
       if(!active) return;
+      if(r.cont){ resumeTurn(r.cont.onset); continue; }   // 아직 말하는 중이었음 → 이어 듣기
+      const j=r.j; if(window.EC&&EC.adopt) EC.adopt(j);
+      const reply=j.text||'';
       convo.push({role:'model',parts:[{text:reply}]}); addMsg('AI',reply);
-      setStatus('🔊 Sam이 말하는 중… (✋ 누르면 건너뜀)'); await speak(reply);
+      setStatus('🔊 Sam이 말하는 중…');
+      const b=await speakWatched(reply);
       if(!active) return;
-      if(ending){ await endCall(); return; }
+      if(b&&b.early){ resumeTurn(b.onset); continue; }
+      if(b){                                             // 끼어들기: Sam은 여기까지만 말함
+        const cut=b.spoken+' —'; convo[convo.length-1].parts[0].text=cut;
+        const L=log[log.length-1]; if(L&&L.who==='AI'){ L.text=cut; if(L.el){L.el.textContent=cut; L.el.classList.add('cut');} }
+        bargeNote='[App note: she cut in while you were still talking; you had only got as far as "'+b.spoken.replace(/"/g,"'")+'". Respond to what she says now and do not repeat your whole previous turn.]';
+        ending=false; if(window.EC) EC.prebufFrom=b.onset||0;
+      }
+      else if(ending){ await endCall(); return; }
     }
-    setStatus(`🎙️ 듣는 중 — 말이 끝나고 ${cfg.s}초 조용하면 자동 전송`);
+    specN=0; spec=null;
+    setStatus(carry?'🎙️ 계속 말씀하세요':'🎙️ 듣는 중');
     let said='';
     try{ said=await listen(); }catch(e){ setStatus('⚠️ '+e.message); $('retryBtn').hidden=false; return; }
     if(!active) return;
-    if(!said){ continue; }
-    addMsg('Me',said);
-    const el=(Date.now()-startedAt)/1000; let note='';
-    if(el>=cfg.m*60 || /\b(good ?bye|bye bye|hang up|gotta go|have to go now)\b/i.test(said)){
-      note='\n[App note: time to end the call. Respond briefly to what she said, then say a warm goodbye. Do not ask a new question.]'; ending=true;
-    } else if(!warned && el>=cfg.m*60-60){ note='\n[App note: about one minute left. Start wrapping up the topic.]'; warned=true; }
-    convo.push({role:'user',parts:[{text:said+note}]});
+    const meta=window.ecTurnMeta||{}; window.ecTurnMeta=null;
+    const full=[carry,said].filter(Boolean).join(' ').replace(/\s+/g,' ').trim(); carry='';
+    if(!full) continue;
+    addMsg('Me',full);
+    prevWarned=warned; prevEnding=ending;
+    const nt=notesFor(full,meta); if(nt.end) ending=true; if(nt.warn) warned=true;
+    pendingKey=turnKey(full)+'|'+nt.n; bargeNote='';
+    lastSaid=full; commitAt=Date.now();
+    convo.push({role:'user',parts:[{text:full+nt.n}]});
   }
 }
 
@@ -320,7 +430,7 @@ async function endCall(){
     const j=await postSubmit(payload);
     if(!j.ok) throw new Error(j.error||'분석 실패');
     store.del(LS_PENDING); renderResult(j.result||{});
-    $('doneStatus').textContent='시트에 저장했습니다.'+(j.duplicate?' (이미 저장된 대화)':'');
+    $('doneStatus').textContent='저장했어요.'+(j.duplicate?' (이미 저장된 대화)':'');
   }catch(e){
     $('doneStatus').textContent='⚠️ 분석 결과를 받지 못했습니다('+e.message+'). 대본은 이 폰에 보관했다가 다음 실행 때 다시 보냅니다.';
   }
@@ -362,10 +472,10 @@ window.addEventListener('pagehide',()=>{
 
 /* ───────── 화면 연결 ───────── */
 function fillSetup(){
-  $('f_m').value=cfg.m; $('f_s').value=cfg.s; $('f_r').value=cfg.r; $('f_topic').value=cfg.topic; pickVoice(); $('f_voice').innerHTML=voiceList.map(v=>'<option>'+esc(v.name)+' ('+v.lang+')</option>').join('')||'<option>목소리 없음</option>'; if(voice) $('f_voice').selectedIndex=voiceList.indexOf(voice); $('autoUrl').value=autoUrl();
+  $('f_m').value=cfg.m; $('f_pace').value=cfg.pace; $('f_barge').checked=cfg.barge!==false; $('f_r').value=cfg.r; $('f_topic').value=cfg.topic; pickVoice(); $('f_voice').innerHTML=voiceList.map(v=>'<option>'+esc(v.name)+' ('+v.lang+')</option>').join('')||'<option>목소리 없음</option>'; if(voice) $('f_voice').selectedIndex=voiceList.indexOf(voice); $('autoUrl').value=autoUrl();
 }
 function readSetup(){
-  cfg.m=+$('f_m').value||10; cfg.s=+$('f_s').value||2.2; cfg.r=+$('f_r').value||0.95; cfg.topic=$('f_topic').value; if(voiceList[$('f_voice').selectedIndex]) cfg.voice=voiceList[$('f_voice').selectedIndex].name; saveCfg(); pickVoice();
+  cfg.m=+$('f_m').value||10; cfg.pace=$('f_pace').value||'normal'; cfg.s=PACE_S[cfg.pace]; cfg.barge=$('f_barge').checked; cfg.r=+$('f_r').value||0.95; cfg.topic=$('f_topic').value; if(voiceList[$('f_voice').selectedIndex]) cfg.voice=voiceList[$('f_voice').selectedIndex].name; saveCfg(); pickVoice();
 }
 $('saveBtn').onclick=()=>{readSetup(); $('testOut').textContent='저장했습니다.';};
 $('testBtn').onclick=async()=>{
@@ -396,5 +506,5 @@ function showSheet(){ if(srv.sheetUrl) $('sheetLink').innerHTML='기록 시트: 
 api({action:'status'}).then(j=>{ const s=j.status; srv=s; showSheet(); if(!s.hasKey){ fillSetup(); show('setup'); } }).catch(e=>{ if(!EP){ fillSetup(); show('setup'); $('keyOut').textContent='서버 주소가 없습니다. 자동화용 URL로 다시 열어 주세요.'; } });
 { show('ring'); $('ringInfo').textContent=`${cfg.m}분 · ${({mix:'일상 주제',interview:'박사 면접 연습',academic:'연구·임상 이야기',free:'자유 잡담'})[cfg.topic]||''}`; resendPending(); }
 </script>
-<script src="tts.js"></script><script src="history.js"></script><script src="prof.js?v=2"></script><script src="ko.js?v=1"></script><script src="mode.js?v=1"></script></body>
+<script src="tts.js?v=3"></script><script src="coach.js?v=3"></script><script src="history.js?v=3"></script><script src="prof.js?v=3"></script><script src="ko.js?v=3"></script><script src="mode.js?v=3"></script><script src="analysis.js?v=3"></script></body>
 </html>

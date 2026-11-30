@@ -113,13 +113,8 @@
 
   const _sys = systemPrompt;
   let cache = { sid: '', text: '' };
-  function reviewBlock(review, asWho) {
-    if (!review.length) return '';
-    let p = `\nQUICK REVIEW FIRST (about 2 minutes, as Sam the friendly tutor, before the main part)\nGreet her in one sentence as Sam and say you'll start with a quick review of a few expressions from last time. Go through the items one at a time: set up a short situation or question that naturally needs the target expression, WITHOUT saying the natural version first. If she produces it correctly (or equally natural), praise briefly and move on. If not, say the natural version once, ask her to say it again, then move on.\n`;
-    review.forEach((it, i) => { p += `${i + 1}. She said: "${it.original}" -> Natural: "${it.corrected}"${it.explanation ? ` (point: ${it.explanation})` : ''}\n`; });
-    p += `After the review, say one short line to switch, then ${asWho}.\n`;
-    return p;
-  }
+  // 지난 표현: 교정 통화는 퀴즈, 그냥 통화는 짚어 주기만 (index.html의 ecReviewBlock)
+  const reviewBlock = (review, asWho) => review.length ? '\n(Before the main part, do this as Sam the friendly tutor, then switch into role.)' + ecReviewBlock(review, asWho) : '';
   systemPrompt = function (review, topic) {
     if (!isMode()) return _sys(review, topic);
     if (cache.sid === sessionId && cache.text) return cache.text;

@@ -33,11 +33,19 @@
   const useCloud = () => hasTts && cfg.az !== 'device';
   const rateStr = () => { const p = Math.round((cfg.r - 1) * 100); return (p >= 0 ? '+' : '') + p + '%'; };
 
+  let curFin = null;
   function playB64(b64) {
     return new Promise(res => {
-      let done = false, chk = null;
-      const fin = () => { if (done) return; done = true; player.onended = player.onerror = null; clearInterval(chk); res(); };
-      player.onended = fin; player.onerror = fin;
+      let done = false, chk = null, natural = false;
+      const samples = [], hook = micLive() ? (rms => { samples.push(rms); }) : null;
+      if (hook) levelHooks.add(hook);
+      const fin = () => {
+        if (done) return; done = true; curFin = null; player.onended = player.onerror = null; clearInterval(chk);
+        if (hook) { levelHooks.delete(hook); if (natural && samples.length > 8) { samples.sort((a, b) => a - b); const p80 = samples[Math.floor(samples.length * 0.8)]; echoBase = Math.min(0.08, Math.max(0.003, echoBase * 0.6 + p80 * 0.4)); } }
+        res();
+      };
+      curFin = fin;
+      player.onended = () => { natural = true; fin(); }; player.onerror = fin;
       player.src = 'data:audio/mpeg;base64,' + b64;
       chk = setInterval(() => { if (skipSpeech || (typeof active !== 'undefined' && !active && !testing)) { player.pause(); fin(); } }, 150);
       const p = player.play(); if (p) p.catch(fin);
@@ -49,19 +57,23 @@
   const _api = api;
   const END_RULE = '\n\nENDING THE CALL\n- If the learner says or clearly implies she wants to stop, has to go, is out of time, or wants to finish (in any wording), reply with one or two warm goodbye sentences and put [[END]] at the very end.\n- Also put [[END]] at the end whenever you say goodbye because an app note told you to end.\n- Never write [[END]] in any other case.';
   const COACH_RULE = '\n\nCOACHING MODE (this overrides the earlier rule about not correcting)\n- She wants active speaking coaching, not just chat. When her last line has a clear grammar mistake, sounds unnatural or translated from Korean, or a plain word could be replaced by a common phrasal verb, collocation or richer word, start your reply with ONE short friendly coaching moment, for example: "Quick tip: we\'d usually say \'I went to the hospital yesterday.\' Can you say that?" or "A more natural way is \'I\'m trying to brush up on my English.\' Try it!"\n- Coach one thing at a time, and not every turn: skip it when her line was fine or the issue is tiny. About every second or third turn is right.\n- When you asked her to repeat, briefly confirm her repetition next turn (if it is still off, model it once more), then move the conversation on.\n- After a coaching moment, keep the conversation going with a question. Keep the whole turn under about 50 words.';
-  const END_RE = /\s*\[\[?\s*END\s*\]\]?\s*/gi;
+  const HELP_RULE = '\n\nWHEN SHE GETS STUCK\n- If her line trails off mid-sentence, has several restarts or fillers, contains a Korean word, or she says she does not know how to say something, guess what she was trying to say and hand her one natural way to say it in a short line, for example: "Sounds like you mean you were swamped. You could say: I\'ve been swamped with work lately." Then simply carry on with the conversation. Do not ask her to repeat it.\n- In a professor role keep it brief and in role, e.g. "You mean you were in charge of the ratings? Right." and continue.\n- If she cuts in while you are talking, drop what you were saying and respond to her.';
+  const END_RE = /\s*\[\[?\s*END\s*\]\]?\s*/gi, END_T = /\[\[?\s*END\s*\]\]?/i;
+  // 통화 대화 요청: 규칙을 붙이고 음성(MP3)도 같이 받음. 결과 반영(재생할 음성, 종료 표시)은 adopt()로 따로 — 미리 받아 둔 답을 버릴 수 있게.
   api = async function (body) {
     if (body && body.action === 'chat') {
-      const b = Object.assign({}, body, { system: (body.system || '') + (cfg.coach !== false ? (typeof window.ecCoachRule === 'function' ? window.ecCoachRule(COACH_RULE) : COACH_RULE) : '') + END_RULE });
+      const b = Object.assign({}, body, { system: (body.system || '') + (cfg.coach !== false ? (typeof window.ecCoachRule === 'function' ? window.ecCoachRule(COACH_RULE) : COACH_RULE) : '') + HELP_RULE + END_RULE });
+      delete b.spec;
       if (useCloud()) Object.assign(b, { tts: true, voice: cloudVoice(), rate: rateStr() });
       const j = await _api(b);
-      if (useCloud()) { lastAudio = j.audio || null; if (j.ttsError) console.warn('TTS:', j.ttsError); }
-      if (j.end || END_RE.test(j.text || '')) { j.text = String(j.text || '').replace(END_RE, ' ').trim(); ending = true; }
-      END_RE.lastIndex = 0;
+      if (j.ttsError) console.warn('TTS:', j.ttsError);
+      j.end = !!(j.end || END_T.test(j.text || ''));
+      j.text = String(j.text || '').replace(END_RE, ' ').trim();
       return j;
     }
     return _api(body);
   };
+  function adopt(j) { lastAudio = useCloud() ? (j.audio || null) : null; if (j.end) ending = true; }
   const _speak = speak;
   speak = async function (text) {
     if (lastAudio) { const a = lastAudio; lastAudio = null; skipSpeech = false; try { speechSynthesis.cancel(); } catch (e) {} return playB64(a); }
@@ -119,9 +131,6 @@
     testing = false;
   };
 
-  // 수신 화면에 '읽어 주기' 바로가기
-  const rl = document.createElement('a'); rl.href = 'reader.html'; rl.className = 'ghost'; rl.textContent = '🔈 읽어 주기'; rl.style.cssText = 'color:var(--mut);font-size:14px;text-decoration:none';
-  $('toSetup').after(rl);
 
 
   // ── 음성 인식 안정화
@@ -149,7 +158,7 @@
   }
   const mic = document.createElement('button');
   mic.id = 'micBtn'; mic.className = 'primary'; mic.hidden = true; mic.textContent = '🎤 눌러서 말하기';
-  $('sendBtn').parentElement.before(mic);
+  $('sendBtn').parentElement.before(mic); mic.style.width = '100%';
   let micHandler = null;
   mic.onclick = () => { mic.hidden = true; if (micHandler) micHandler(); };
 
@@ -198,24 +207,59 @@
   // ── 서버 받아쓰기(Azure) 모드: 아이폰 브라우저 음성 인식이 두세 번 뒤 멈추는 문제를 피하려고
   // 마이크를 직접 녹음 → 소리 크기로 말 시작·끝을 자동 감지 → 끝나면 서버에서 받아쓰기.
   // (Azure 음성 키가 없을 때만 예전 브라우저 음성 인식을 씀)
+  // 마이크: 한 번 켜면(끼어들기 허용 시) 통화 내내 유지 — 소리 크기 감시(말 시작·끝, 끼어들기)와
+  // 최근 2초 녹음 보관(prebuf: 말 첫머리가 잘리지 않게 받아쓰기 시작 때 앞부분을 같이 넣음)
   let actx = null, mstream = null, msrc = null, proc = null, recOn = false, chunks = [], onLevel = null, onChunk = null;
+  const levelHooks = new Set(), prebuf = [];
+  let floor = 0.004, calibT = 0, echoBase = 0.03;
+  const micLive = () => !!(mstream && mstream.getAudioTracks().some(t => t.readyState === 'live'));
+  const keepMic = () => typeof active !== 'undefined' && active && cfg.barge !== false && hasTts;
+  const isPlaying = () => !!(player.src && !player.paused && !player.ended);
   function ensureCtx() { try { if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (e) {} }
   async function micOn() {
     ensureCtx();
-    if (mstream && mstream.getAudioTracks().some(t => t.readyState === 'live')) return;
+    if (micLive()) return;
     mstream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     if (actx.state === 'suspended') { try { await actx.resume(); } catch (e) {} }
     msrc = actx.createMediaStreamSource(mstream);
-    proc = actx.createScriptProcessor(4096, 1, 1);
+    proc = actx.createScriptProcessor(2048, 1, 1);
+    calibT = 0;
     proc.onaudioprocess = ev => {
-      const d = ev.inputBuffer.getChannelData(0);
-      if (recOn) chunks.push(new Float32Array(d));
+      const d = new Float32Array(ev.inputBuffer.getChannelData(0)), now = performance.now(), dt = d.length / actx.sampleRate;
+      prebuf.push({ t: now, d }); while (prebuf.length && now - prebuf[0].t > 2000) prebuf.shift();
+      if (recOn) chunks.push(d);
       if (onChunk) onChunk(d, actx.sampleRate);
-      if (onLevel) { let q = 0; for (let i = 0; i < d.length; i++) q += d[i] * d[i]; onLevel(Math.sqrt(q / d.length), d.length / actx.sampleRate); }
+      let q = 0; for (let i = 0; i < d.length; i++) q += d[i] * d[i];
+      const rms = Math.sqrt(q / d.length);
+      // 배경 소음 수준: 처음 0.4초 평균 → 이후 조용한 구간에서 천천히 따라감(Sam 말하는 중엔 고정)
+      if (calibT < 0.4) { calibT += dt; floor = Math.min(0.02, Math.max(0.003, calibT <= dt ? rms : floor * 0.8 + rms * 0.2)); }
+      else if (!isPlaying() && rms < floor * 2.5) floor = Math.min(0.03, Math.max(0.002, floor * (rms < floor ? 0.9 : 0.98) + rms * (rms < floor ? 0.1 : 0.02)));
+      if (onLevel) onLevel(rms, dt);
+      levelHooks.forEach(h => { try { h(rms, dt, now); } catch (e) {} });
     };
     msrc.connect(proc); proc.connect(actx.destination);
   }
-  function micOff() { try { proc && proc.disconnect(); msrc && msrc.disconnect(); } catch (e) {} if (mstream) mstream.getTracks().forEach(t => t.stop()); mstream = null; proc = null; msrc = null; }
+  function micOff(force) {
+    if (!force && keepMic()) return;   // 끼어들기 허용: 통화 중엔 끄지 않음
+    try { proc && proc.disconnect(); msrc && msrc.disconnect(); } catch (e) {} if (mstream) mstream.getTracks().forEach(t => t.stop()); mstream = null; proc = null; msrc = null; prebuf.length = 0;
+  }
+  // 말소리 감지: 'wait' = Sam 답을 기다리는 중 내가 다시 말함, 'play' = Sam이 말하는 중 끼어듦(스피커 소리 새는 것보다 커야 함)
+  function watchSpeech(mode) {
+    if (cfg.barge === false || !micLive()) return null;
+    const playing = mode === 'play', minMs = playing ? 380 : 300, t0 = performance.now();
+    let res, acc = 0, onset = 0, done = false;
+    const p = new Promise(r => { res = r; });
+    const hook = (rms, dt, now) => {
+      if (done || (playing && now - t0 < 200)) return;
+      const th = playing ? Math.max(0.03, floor * 5, echoBase * 2.5) : Math.max(0.015, floor * 3.5);
+      if (rms > th) { if (acc <= 0) onset = now - dt * 1000; acc += dt * 1000; }
+      else { acc = Math.max(0, acc - dt * 600); if (!acc) onset = 0; }
+      if (acc >= minMs) { done = true; levelHooks.delete(hook); res({ onset: onset - 250, at: Date.now(), play: playing ? { t: player.currentTime, d: player.duration } : null }); }
+    };
+    levelHooks.add(hook);
+    return { p, cancel() { done = true; levelHooks.delete(hook); } };
+  }
+  function stopAudio() { try { player.pause(); } catch (e) {} if (curFin) curFin(); }
   function toWav16k(bufs, rate) {
     let n = 0; bufs.forEach(b => n += b.length);
     const all = new Float32Array(n); let pos = 0; bufs.forEach(b => { all.set(b, pos); pos += b.length; });
@@ -259,7 +303,8 @@
       };
       micOn().then(() => {
         if (finished) { micOff(); return; }
-        chunks = []; recOn = true; setLive('🎙️ 듣는 중…');
+        { const from = EC.prebufFrom || (performance.now() - 350); EC.prebufFrom = 0; chunks = prebuf.filter(f => f.t >= from).map(f => f.d); }
+        recOn = true; setLive('🎙️ 듣는 중…');
         hintT = setTimeout(() => { if (!heard && !finished) setStatus('🎙️ 듣고 있어요 — 말씀하시면 자동으로 넘어가요 (✋로 바로 보내기)'); }, 15000);
       }).catch(err => {
         finished = true; onLevel = null; listenCtl = null; removeLive();
@@ -290,52 +335,86 @@
     st.pos = pos - d.length;
     return new Int16Array(out).buffer;
   }
-  // 말이 이어질 것 같은 끝(접속사·관사·전치사·um 등)이면 1초만 더 기다림
-  const TRAIL = /\b(um+|uh+|er+|ah+|hmm+|and|but|so|because|cause|or|like|i mean|you know|the|a|an|to|of|for|with|in|on|at|about|my|your|i|i'm|is|was|are|that|which|if|when|than|very|really|kind of|sort of)$/i;
-  const waitMs = t => { const tail = String(t || '').toLowerCase().replace(/[^a-z' ]/g, ' ').replace(/\s+/g, ' ').trim(); return (cfg.s + (TRAIL.test(tail) ? 1 : 0)) * 1000; };
+  // ── 말 끝 판단: 마지막 말소리 뒤 얼마나 조용해야 보낼지를 문장 모양으로 정함
+  //   문장이 끝난 듯(마침표·물음표로 확정)        → 0.9초
+  //   아직 확정 전(받아쓰기 중간 결과)               → 1.4초 (확정되면 0.9초로 줄어듦)
+  //   and·because·the·to…로 끝남(말이 이어질 듯)     → 2.3초
+  //   um·uh로 끝남 / 한두 단어만 말함                 → 3.0초 / 1.8초
+  //   × 반응 속도 배율(빠르게 0.75 · 보통 1 · 여유 1.4). 'um…' 하고 소리를 내는 동안은 조용한 시간으로 치지 않음.
+  const FILLER_END = /\b(um+|uh+|er+|erm|ah+|hmm+|mm+)$/;
+  const CONT_END = /\b(and|but|so|because|cause|cuz|or|nor|then|also|plus|the|a|an|this|these|those|to|of|for|with|without|in|on|at|from|into|about|by|as|than|like|my|your|his|her|our|their|its|i|we|you|he|she|they|it|i'm|i've|i'd|i'll|we're|they're|it's|there's|is|was|are|were|am|be|been|being|have|has|had|do|does|did|will|would|can|could|should|might|must|that|which|who|whose|where|when|while|if|whether|although|though|since|unless|until|very|really|quite|kind of|sort of|more|most|some|any|not|don't|didn't|want to|going to|gonna|wanna|trying to|such|you know|i mean|i think|i guess)$/;
+  const SHORT_OK = /^(yes|yeah|yep|yup|no|nope|sure|okay|ok|right|exactly|absolutely|definitely|of course|thanks|thank you|i see|got it|me too|not really|maybe|i think so|i don't know|sounds good|that's right|that's true|true|bye|goodbye|good bye|wow|great|cool|nice|really|why|how|what)$/;
+  const tailOf = t => String(t || '').toLowerCase().replace(/[’‘]/g, "'").replace(/[^a-z' ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const trailing = t => { const x = tailOf(t); return FILLER_END.test(x) || CONT_END.test(x); };
+  function endWait(text, finalized) {
+    const raw = String(text || '').trim(), x = tailOf(raw), n = x ? x.split(' ').length : 0, k = PACE_K[cfg.pace] || 1;
+    if (!n) return 1e9;
+    if (FILLER_END.test(x)) return 3000 * k;
+    if (finalized && /\?["')\]]*$/.test(raw)) return 900 * k;   // 물음표로 확정되면 끝난 말
+    if (CONT_END.test(x)) return 2300 * k;
+    if (n <= 2 && !SHORT_OK.test(x)) return 1800 * k;
+    if (finalized && /[.!?]["')\]]*$/.test(raw)) return 900 * k;
+    return 1400 * k;
+  }
+  const looksDone = t => { const x = tailOf(t), n = x ? x.split(' ').length : 0; return n > 0 && !trailing(t) && (n >= 3 || SHORT_OK.test(x)); };
   function listenLive() {
     return new Promise((resolve, reject) => {
-      let finished = false, finals = [], interim = '', silenceT = null, hintT = null, capT = null, rec = null, push = null, started = false;
+      let finished = false, finals = [], interim = '', hintT = null, capT = null, tickT = null, rec = null, push = null;
+      let lastLoud = performance.now(), lastText = performance.now();
       const text = () => [...finals, interim].join(' ').replace(/\s+/g, ' ').trim();
-      const cleanup = () => { clearTimeout(silenceT); clearTimeout(hintT); clearTimeout(capT); onChunk = null; listenCtl = null; };
+      const loud = (rms, dt, now) => { if (rms > Math.max(0.012, floor * 3.2)) lastLoud = now; };
+      const cleanup = () => { clearTimeout(hintT); clearTimeout(capT); clearInterval(tickT); levelHooks.delete(loud); onChunk = null; listenCtl = null; };
       const close = () => new Promise(r => { if (!rec) return r(); try { rec.stopContinuousRecognitionAsync(() => { try { rec.close(); } catch (e) {} r(); }, () => { try { rec.close(); } catch (e) {} r(); }); } catch (e) { r(); } setTimeout(r, 1500); });
-      const finish = async () => {
+      const finish = async auto => {
         if (finished) return text(); finished = true;
         try { push && push.close(); } catch (e) {}
         await new Promise(r => setTimeout(r, 250)); // 마지막 조각이 확정될 시간
-        const t = text(); cleanup(); micOff(); close(); removeLive(); resolve(t); return t;
+        const t = text(); window.ecTurnMeta = { trailed: !!auto && trailing(t) };
+        cleanup(); micOff(); close(); removeLive(); resolve(t); return t;
       };
       const fallback = why => {
         if (finished) return; finished = true; cleanup(); close(); liveBroken = true;
         console.warn('실시간 받아쓰기 → 말 끝난 뒤 받아쓰기로 전환:', why);
         micOff(); listenServer().then(resolve, reject);
       };
-      const bump = () => { clearTimeout(silenceT); if (cfg.manual) return; silenceT = setTimeout(() => { if (text()) finish(); }, waitMs(text())); };
-      listenCtl = { finish: () => { finish(); }, finishText: finish, redo() { finals = []; interim = ''; clearTimeout(silenceT); setLive('🎙️ 듣는 중…'); }, peek: text };
+      listenCtl = { finish: () => { finish(false); }, finishText: () => finish(false), redo() { finals = []; interim = ''; setLive('🎙️ 듣는 중…'); }, peek: text };
       (async () => {
         const S = await loadSdk(); const tk = await getToken();
         if (finished) return;
         const sc = S.SpeechConfig.fromAuthorizationToken(tk.v, tk.r);
         sc.speechRecognitionLanguage = window.EC_LANG || 'en-US';
         sc.setProfanity(S.ProfanityOption.Raw);
+        try { sc.setProperty(S.PropertyId.Speech_SegmentationSilenceTimeoutMs, '500'); } catch (e) {} // 문장 확정(마침표)을 빨리 받기
         push = S.AudioInputStream.createPushStream(S.AudioStreamFormat.getWaveFormatPCM(16000, 16, 1));
         rec = new S.SpeechRecognizer(sc, S.AudioConfig.fromStreamInput(push));
-        rec.recognizing = (x, e) => { if (finished) return; interim = e.result.text || ''; setLive(text() || '🎙️ 듣는 중…'); bump(); };
+        rec.recognizing = (x, e) => { if (finished) return; interim = e.result.text || ''; lastText = performance.now(); setLive(text() || '🎙️ 듣는 중…'); };
         rec.recognized = (x, e) => {
           if (finished) return;
           if (e.result.reason === S.ResultReason.RecognizedSpeech && e.result.text) finals.push(e.result.text);
-          interim = ''; if (text()) { setLive(text()); if (!silenceT) bump(); }
+          interim = ''; lastText = performance.now(); if (text()) setLive(text());
         };
-        rec.canceled = (x, e) => { if (finished) return; if (e.reason === S.CancellationReason.Error) { text() ? finish() : fallback(e.errorDetails); } };
+        rec.canceled = (x, e) => { if (finished) return; if (e.reason === S.CancellationReason.Error) { text() ? finish(false) : fallback(e.errorDetails); } };
         await micOn();
         if (finished) { micOff(); return; }
-        const st = { pos: 0 };
+        // 말 첫머리 보존: 직전 녹음(끼어든 순간부터, 아니면 0.35초 전부터)을 먼저 넣음
+        const st = { pos: 0 }, from = EC.prebufFrom || (performance.now() - 350); EC.prebufFrom = 0;
+        for (const f of prebuf) if (f.t >= from) push.write(to16k(f.d, actx.sampleRate, st));
         onChunk = (d, rate) => { if (push && !finished) push.write(to16k(d, rate, st)); };
+        levelHooks.add(loud); lastLoud = performance.now();
         await new Promise((res, rej) => rec.startContinuousRecognitionAsync(res, err => rej(new Error(err))));
-        started = true;
         setLive('🎙️ 듣는 중…');
-        hintT = setTimeout(() => { if (!text() && !finished) setStatus('🎙️ 듣고 있어요 — 말씀하시면 글자가 바로 나타나요 (✋로 바로 보내기)'); }, 15000);
-        capT = setTimeout(() => { if (!finished) finish(); }, cfg.manual ? 240000 : 120000);
+        tickT = setInterval(() => {
+          if (finished) return;
+          const t = text(); if (!t) return;
+          const now = performance.now(), quiet = now - lastLoud;
+          if (cfg.manual) return;
+          if (quiet >= 400 && looksDone(t) && window.ecSpeculate) window.ecSpeculate(t);  // 잠깐 멈춤 → Sam 답 미리 준비
+          const need = endWait(t, !interim);
+          if (quiet >= need) finish(true);
+          else if (now - lastText >= need + 2500) finish(true);                         // 시끄러운 곳: 글자가 더 안 늘면 보냄
+        }, 100);
+        hintT = setTimeout(() => { if (!text() && !finished) setStatus('🎙️ 듣고 있어요 — 말씀하시면 글자가 바로 나타나요'); }, 15000);
+        capT = setTimeout(() => { if (!finished) finish(false); }, cfg.manual ? 240000 : 120000);
       })().catch(err => {
         if (finished) return;
         if (err && /NotAllowed|Permission|마이크/.test(String(err.name || err.message))) { finished = true; cleanup(); close(); micOff(); removeLive(); reject(new Error('마이크를 쓸 수 없어요(' + (err.name || err.message) + '). 아이폰 설정에서 Safari 마이크를 허용해 주세요.')); return; }
@@ -361,7 +440,7 @@
       '<div class="msg ' + (l.who === 'AI' ? 'ai' : 'me') + '"><b>' + (l.who === 'AI' ? 'Sam' : 'Me') + '</b> ' + esc(l.text) + '</div>').join('') + '</div>';
   }
   const _end = endCall;
-  endCall = async function () { removeLive(); renderTx(); const r = await _end(); renderTx(); return r; };
+  endCall = async function () { removeLive(); micOff(true); renderTx(); const r = await _end(); renderTx(); return r; };
 
   // ── 끊기: 바로 종료 화면으로 넘어가고, 말하던 중이었으면 그 말까지 받아써서 대화에 넣은 뒤 저장·교정
   let hanging = false;
@@ -380,9 +459,26 @@
     endCall();
   };
 
+  // ── 표현 듣기(복습·분석 화면의 🔊/🐢): 같은 문장은 다시 받지 않게 저장
+  const ttsCache = new Map();
+  async function say(text, slow) {
+    const t = String(text || '').trim(); if (!t) return;
+    stopAudio(); try { speechSynthesis.cancel(); } catch (e) {}
+    if (!useCloud()) {
+      return new Promise(res => { try { const u = new SpeechSynthesisUtterance(t); if (voice) u.voice = voice; u.lang = 'en-US'; u.rate = slow ? Math.max(0.5, cfg.r * 0.75) : cfg.r; u.onend = u.onerror = res; speechSynthesis.speak(u); } catch (e) { res(); } });
+    }
+    const p = Math.round(((slow ? 0.78 : 1) * cfg.r - 1) * 100), rate = (p >= 0 ? '+' : '') + p + '%';
+    const key = cloudVoice() + '|' + rate + '|' + t;
+    let b64 = ttsCache.get(key);
+    if (!b64) { b64 = (await _api({ action: 'tts', text: t, voice: cloudVoice(), rate })).audio; if (b64) { ttsCache.set(key, b64); if (ttsCache.size > 80) ttsCache.delete(ttsCache.keys().next().value); } }
+    if (!b64) return;
+    skipSpeech = false; testing = true;
+    try { await playB64(b64); } finally { testing = false; }
+  }
+
   window.EC = { sttMode: () => (!hasTts || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) ? 'browser' : (liveBroken ? 'server' : 'live'), _api, unlock, ensureCtx, micOff, cloudVoice, rateStr, hasTts: () => hasTts, listen: () => listen(),
-    play: async b64 => { testing = true; try { await playB64(b64); } finally { testing = false; } } };
-  { const sc = document.createElement('script'); sc.src = 'coach.js?v=1'; document.body.appendChild(sc); }
+    play: async b64 => { testing = true; try { await playB64(b64); } finally { testing = false; } },
+    adopt, watchSpeech, stopAudio, say, endWait, looksDone, trailing, prebufFrom: 0 };
 
   // 상태 확인
   _api({ action: 'status' }).then(j => { hasTts = !!(j.status && j.status.hasTts); if (!$('setup').hidden) fillSetup(); if (hasTts) setTimeout(() => loadSdk().catch(() => {}), 1500); }).catch(() => {});
